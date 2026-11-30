@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.63 (2026-11-28)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.64 (2026-11-28)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -4621,11 +4621,24 @@ function monthlyReport_(req) {
   const joinOf = r => { const e = empBy[pkey_(r.no, r.name)]; return e ? normDate_(e.joinDate) || '' : ''; };
   const movedIn = (r) => moves.some(m => pkey_(m.no, m.name) === pkey_(r.no, r.name) && inR(m.date, from, to) && String(r.ds) >= m.date && sameDept_(deptAlias_(m.to), deptAlias_(r.dept)));
   // v21.62 교육 실시 구분: 신규입사(입사 30일 안) · 부서이동(이동 기록) · 부서이동 추정(입사 30일 넘었는데 이동 기록 없음) · 확인 필요(입사일 없음)
+  // v21.64 신규입사 알림 시트: 신규입사로 알림 보낸 사람은 교육이 늦어도(입사 30일 넘음) 신규입사 · 부서이동 알림은 부서이동
+  const nhKind = {};
+  try {
+    nhRows_().forEach(o => {
+      if (o['상태'] === NH_DELETED) return;
+      const k = pkey_(o['사번'], o['이름']), d = normDate_(o['입사일']) || '';
+      (nhKind[k] = nhKind[k] || []).push({ kind: o['구분'] === '부서이동' ? '부서이동' : '신규입사', dept: deptAlias_(o['부서']), date: d });
+    });
+  } catch (_) {}
   const kindOf = r => {
     if (movedIn(r)) return '부서이동';
     const k = pkey_(r.no, r.name), j = joinOf(r), ds = String(r.ds || '').slice(0, 10);
     if (moves.some(m => pkey_(m.no, m.name) === k && m.date <= ds && sameDept_(deptAlias_(m.to), deptAlias_(r.dept)))) return '부서이동';
+    // v21.64 알림 기록 중 이 교육 부서 · 교육일 전 것이 가장 늦은 것을 따름
+    const nh = (nhKind[k] || []).filter(x => (!x.date || x.date <= ds) && sameDept_(x.dept, deptAlias_(r.dept))).sort((a, b) => String(a.date).localeCompare(String(b.date))).pop();
+    if (nh) return nh.kind;
     if (!j || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) return '확인 필요';
+    if (j >= from) return '신규입사';   // v21.64 보고 기간 안 입사자는 교육이 늦어도 신규입사
     return ds <= addDays_(j, NH_LATE_DAYS) ? '신규입사' : '부서이동 추정';
   };
 
@@ -4659,7 +4672,12 @@ function monthlyReport_(req) {
     //  (예: 공급실 교육 실시 1명인데 대상 0 · 이수 0으로 보이던 문제)
     recs.filter(r => inR(r.ds, a, b)).forEach(r => {
       const k = pkey_(r.no, r.name); if (out[k]) return;
-      const kd = kindOf(r); if (kd !== '부서이동' && kd !== '부서이동 추정') return;
+      const kd = kindOf(r), j = joinOf(r);
+      if (kd === '신규입사' && inR(j, a, b)) {   // v21.64 기간 안 입사 · 교육했는데 교육 현황 대상에 없던 사람(취급 없음 등)도 신규입사 대상 · 이수
+        add({ key: k, name: r.name, no: r.no, dept: deptAlias_(r.dept), need: r.special ? '특별' : 'MSDS', kind: '신규입사', date: j, done: true, status: '이수', lastEdu: String(r.ds || '').slice(0, 10) });
+        return;
+      }
+      if (kd !== '부서이동' && kd !== '부서이동 추정') return;
       add({ key: k, name: r.name, no: r.no, dept: deptAlias_(r.dept), need: r.special ? '특별' : 'MSDS', kind: '부서이동', est: kd === '부서이동 추정',
             date: String(r.ds || '').slice(0, 10), done: true, status: '이수', lastEdu: String(r.ds || '').slice(0, 10) });
     });
@@ -4708,15 +4726,19 @@ function monthlyReport_(req) {
   }
   const deptAgg = {};
   const dAdd = (dept, i, k) => { const d = deptAgg[dept] = deptAgg[dept] || { dept: dept, target: Array(months.length).fill(0), done: Array(months.length).fill(0), conducted: Array(months.length).fill(0) }; d[k][i]++; };
-  months.forEach((mo, i) => {
-    const tg = targetsOf(mo.a, mo.b), cd = conductedOf(mo.a, mo.b);
-    Object.assign(mo, { target: tg.length, done: tg.filter(x => x.done).length, conducted: persons(cd), rows: cd.length,
-                        special: persons(cd.filter(r => r.special)), msds: persons(cd.filter(r => !r.special)), rate: pct(tg.filter(x => x.done).length, tg.length) });
-    tg.forEach(x => { dAdd(x.dept, i, 'target'); if (x.done) dAdd(x.dept, i, 'done'); });
-    const seen = {};
-    cd.forEach(r => { const k = pkey_(r.no, r.name) + '|' + deptAlias_(r.dept); if (seen[k]) return; seen[k] = 1; dAdd(deptAlias_(r.dept), i, 'conducted'); });
-    delete mo.a; delete mo.b;
-  });
+  // v21.64 달별 숫자는 기간 전체 숫자를 나눈 것: 대상자는 대상이 된 날(입사일 · 이동일 · 추정은 교육일)의 달에 한 번,
+  //  실시 인원은 그 사람이 기간 안 처음 교육받은 달에 한 번 → 달 합계 = 분기 합계 = 기간 합계 (두 달에 걸쳐 두 번 세던 문제)
+  const mIdx = d => months.findIndex(mo => inR(d, mo.a, mo.b));
+  const firstBy = (rs, kf) => { const o = {}; rs.forEach(r => { const k = kf(r); if (!o[k] || String(r.ds) < String(o[k].ds)) o[k] = r; }); return Object.keys(o).map(k => o[k]); };
+  const pk = r => pkey_(r.no, r.name);
+  months.forEach(mo => Object.assign(mo, { target: 0, done: 0, conducted: 0, rows: 0, special: 0, msds: 0 }));
+  targets.forEach(x => { const i = mIdx(x.date); if (i < 0) return; months[i].target++; dAdd(x.dept, i, 'target'); if (x.done) { months[i].done++; dAdd(x.dept, i, 'done'); } });
+  conducted.forEach(r => { const i = mIdx(r.ds); if (i >= 0) months[i].rows++; });
+  firstBy(conducted, pk).forEach(r => { const i = mIdx(r.ds); if (i >= 0) months[i].conducted++; });
+  firstBy(conducted.filter(r => r.special), pk).forEach(r => { const i = mIdx(r.ds); if (i >= 0) months[i].special++; });
+  firstBy(conducted.filter(r => !r.special), pk).forEach(r => { const i = mIdx(r.ds); if (i >= 0) months[i].msds++; });
+  firstBy(conducted, r => pk(r) + '|' + deptAlias_(r.dept)).forEach(r => { const i = mIdx(r.ds); if (i >= 0) dAdd(deptAlias_(r.dept), i, 'conducted'); });
+  months.forEach(mo => { mo.rate = pct(mo.done, mo.target); delete mo.a; delete mo.b; });
   const sum = (arr, k) => arr.reduce((a, x) => a + (x[k] || 0), 0);
   const qMap = {}, quarters = [];
   months.forEach((mo, i) => {
