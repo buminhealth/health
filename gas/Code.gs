@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.66 (2026-12-02)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.67 (2026-12-02)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -187,7 +187,7 @@ function doPost(e) {
       case 'nh.list': case 'nh.answer': case 'nh.resend': case 'nh.run': case 'nh.detect': case 'nh.add': case 'nh.delete': case 'nh.restore':
                         result = staffOp_(req, s); break;
       case 'chem.readMsds': result = chemReadMsds_(req, s); break;   // v21.19 부서: 보고서에 올린 MSDS로 칸 채우기
-      case 'chem.audit': case 'chem.seedLaw': case 'chem.apply': case 'chem.lawImport': case 'chem.lawFetch': case 'chem.lawCycle': case 'law.status': case 'law.setOc':
+      case 'chem.audit': case 'chem.seedLaw': case 'chem.apply': case 'chem.lawImport': case 'chem.lawFetch': case 'chem.lawCycle': case 'law.status': case 'law.setOc': case 'chem.specialFix': case 'chem.specialCheck':
                         result = chemOp_(req, s); break;
       case 'ai.status': case 'ai.setKey': case 'ai.list': case 'ai.analyze': case 'ai.judge': case 'ai.apply': case 'ai.products': case 'ai.compare':
                         result = aiOp_(req, s); break;
@@ -3030,6 +3030,96 @@ function chemLawCycle_(req) {
 }
 
 const NOT_TARGET_RE = /^(미대상|비대상|해당없음|대상아님|대상 아님|X|x|-)$/;
+/* v21.67 특별관리물질 표시 바로잡기
+   예전 [특별관리물질 — 별표12] 넣기가 별표12 전체(관리대상 유해물질)를 특별관리로 넣어, 법령대조표 '특별관리' 칸이 관리대상과 똑같아졌음
+   → AI MSDS 검토가 메탄올 · 이소프로필알코올 등을 특별관리물질로 제안 · chemicals 시트에 o
+   · 기준: 별표12 원문에서 '(특별관리물질)' 표시가 있는 줄의 CAS (원문은 붙여넣은 글 또는 법령 API로 불러옴)
+   · dry: 바꿀 목록만 · 아니면 고른 CAS만 바꿈 (출처 칸에 정리 기록) */
+function specialSetFromText_(text) {
+  const out = {};
+  String(text || '').split(/\r?\n/).forEach(line => {
+    if (!/특별관리물질/.test(line)) return;
+    (line.match(/\b\d{2,7}-\d{2}-\d\b/g) || []).forEach(c => { if (casCheck_(c) && !out[c]) out[c] = line.replace(/\b\d{2,7}-\d{2}-\d\b/g, '').replace(/[\t;|]+/g, ' ').replace(/^[\s\d.)]+/, '').replace(/\s{2,}/g, ' ').trim().slice(0, 80); });
+  });
+  return out;
+}
+function specialTruth_(req) {
+  let text = String(req.text || ''), src = '붙여넣은 별표12 원문';
+  if (!/특별관리물질/.test(text)) {
+    const f = chemLawFetch_({ kind: 'special' });
+    if (!f.success) return f;
+    text = f.text; src = f.src;
+  }
+  const truth = specialSetFromText_(text);
+  if (Object.keys(truth).length < 3) return { success: false, error: "별표12 원문에서 '(특별관리물질)' 표시를 찾지 못했습니다 — 안전보건규칙 별표12 원문을 ⑤ 칸에 불러온 뒤 다시 누르세요" };
+  return { success: true, truth: truth, src: src };
+}
+function chemSpecialFix_(req) {
+  const t = specialTruth_(req);
+  if (!t.success) return t;
+  const sh = lawSheet_(), last = sh.getLastRow();
+  const cur = last >= 2 ? sh.getRange(2, 1, last - 1, LAW_HEADER.length).getDisplayValues() : [];
+  const wrong = [], missing = [];
+  cur.forEach((r, i) => {
+    const cas = String(r[0]).trim(), v = String(r[5]).trim();
+    if (!cas) return;
+    if (v === '해당' && !t.truth[cas]) wrong.push({ row: i + 2, cas: cas, name: r[1], target: r[4] });
+    if (t.truth[cas] && v !== '해당' && !NOT_TARGET_RE.test(v)) missing.push({ row: i + 2, cas: cas, name: r[1] || t.truth[cas], now: v });
+  });
+  const known = Object.keys(t.truth).map(c => ({ cas: c, name: t.truth[c] }));
+  if (req.dry) return { success: true, dry: true, wrong: wrong, missing: missing, truth: known, src: t.src };
+  const pick = new Set((req.cas || []).map(String));
+  const today = todayKst_(), note = '특별관리 정리 ' + today;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { success: false, error: '서버가 바쁩니다' };
+  let cleared = 0, added = 0;
+  try {
+    const put = (x, v, why) => {   // 특별관리 · 출처 · 확인일 한 번에
+      const s0 = String((cur[x.row - 2] || [])[6] || '');
+      sh.getRange(x.row, 6, 1, 3).setValues([[v, safeCell_(((s0 ? s0 + ' · ' : '') + note + ' (' + why + ')').slice(0, 500)), today]]);
+    };
+    wrong.forEach(x => { if (pick.has(x.cas)) { put(x, '', '원문에 특별관리물질 표시 없음'); cleared++; } });
+    missing.forEach(x => { if (pick.has(x.cas)) { put(x, '해당', t.src); added++; } });
+  } finally { lock.releaseLock(); }
+  return { success: true, cleared: cleared, added: added };
+}
+/* chemicals 시트: 특별관리물질 o 인데 성분 CAS가 법령대조표 '특별관리 해당'에 하나도 없는 제품 → 목록 (관리자가 골라 체크 풀기) */
+function chemSpecialCheck_(req) {
+  const sheet = findChemSheet_();
+  if (!sheet) return { success: false, error: 'chemicals 시트가 없습니다' };
+  const { C } = chemCols_(sheet);
+  if (C.sp < 0 || C.name < 0) return { success: false, error: 'chemicals 시트에 특별관리 칸이 없습니다' };
+  const law = readLaw_();
+  const isSp = cas => !!(law[cas] && String(law[cas].special).trim() === '해당');
+  const v = sheet.getDataRange().getValues();
+  const prods = [];
+  let cur = null;
+  for (let i = 1; i < v.length; i++) {
+    const nm = String(v[i][C.name] || '').trim();
+    if (nm) { cur = { name: nm, row: i + 1, rows: [i + 1], sp: /^(o|O|○|●|예|해당|y|Y|v|V|✓|true|TRUE)$/.test(String(v[i][C.sp] || '').trim()), comps: [] }; prods.push(cur); }
+    else if (cur) cur.rows.push(i + 1);
+    if (!cur) continue;
+    const cas = C.cas >= 0 ? String(v[i][C.cas] || '').trim() : '';
+    const cn = C.comp >= 0 ? String(v[i][C.comp] || '').trim() : '';
+    if (cas || cn) cur.comps.push({ name: cn, cas: cas, special: casCheck_(cas) === true && isSp(cas) });
+  }
+  const list = prods.filter(p => p.sp && !p.comps.some(c => c.special))
+    .map(p => ({ name: p.name, row: p.row, comps: p.comps.map(c => ({ name: c.name, cas: c.cas })) }));
+  const should = prods.filter(p => !p.sp && p.comps.some(c => c.special)).map(p => ({ name: p.name, row: p.row, comps: p.comps.filter(c => c.special).map(c => ({ name: c.name, cas: c.cas })) }));
+  if (req.dry) return { success: true, dry: true, wrong: list, missing: should, lawSpecial: Object.keys(law).filter(isSp).length };
+  const pick = new Set((req.names || []).map(String)), pickAdd = new Set((req.add || []).map(String));
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { success: false, error: '서버가 바쁩니다' };
+  let cleared = 0, added = 0;
+  try {
+    prods.forEach(p => {
+      if (p.sp && pick.has(p.name) && list.some(x => x.name === p.name)) { p.rows.forEach(r => { if (String((v[r - 1] || [])[C.sp] || '').trim()) sheet.getRange(r, C.sp + 1).setValue(''); }); cleared++; }
+      if (!p.sp && pickAdd.has(p.name) && should.some(x => x.name === p.name)) { sheet.getRange(p.row, C.sp + 1).setValue('o'); added++; }
+    });
+  } finally { lock.releaseLock(); }
+  try { eduCacheClear_(); } catch (_) {}
+  return { success: true, cleared: cleared, added: added };
+}
 function lawSameCycle_(a, b) {
   const m = v => (String(v || '').match(/^(\d+)\s*개월/) || [])[1];
   return !!m(a) && m(a) === m(b);
@@ -3054,7 +3144,10 @@ function chemLawImport_(req) {
   cur.forEach((r, i) => { if (String(r[0]).trim()) at[String(r[0]).trim()] = i; });
   let added = 0, updated = 0, same = 0, invalid = 0, keep6 = 0;
   const differ = [], seen = {};
+  // v21.67 특별관리물질은 별표12 중 이름 뒤에 '(특별관리물질)' 표시가 있는 줄만 (예전: 별표12 전체 = 관리대상 전부가 특별관리로 들어갔음)
+  let notSpecial = 0;
   lines.forEach(line => {
+    if (req.kind === 'special' && !/특별관리물질/.test(String(line))) { notSpecial += (String(line).match(/\b\d{2,7}-\d{2}-\d\b/g) || []).length; return; }
     const found = String(line).match(/\b\d{2,7}-\d{2}-\d\b/g) || [];
     found.forEach(cas => {
       if (seen[cas]) return;
@@ -3079,7 +3172,7 @@ function chemLawImport_(req) {
     sh.getRange('A:A').setNumberFormat('@');
     sh.getRange(2, 1, cur.length, LAW_HEADER.length).setValues(cur.map(r => r.map(safeCell_)));
   }
-  return { success: true, added: added, updated: updated, same: same, keep6: keep6, invalid: invalid, differ: differ.slice(0, 50), differCount: differ.length };
+  return { success: true, added: added, updated: updated, same: same, keep6: keep6, invalid: invalid, differ: differ.slice(0, 50), differCount: differ.length, notSpecial: notSpecial };
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -3326,7 +3419,11 @@ function aiJudge_(data) {
   const law = readLaw_();
   const byCas = {};
   rows.forEach(r => { if (casCheck_(r.cas)) (byCas[r.cas] = byCas[r.cas] || []).push(r); });
-  const yes = v => /해당|대상|예|yes|true|o/i.test(String(v || '')) && !/해당\s*없음|비해당|미해당|아님|없음|no|false/i.test(String(v || ''));
+  // v21.67 예전 /…|o/i 는 글자 o가 들어간 모든 글(예: 'Methanol')을 '예'로 봤음 → o 한 글자 · 해당 · 대상 · 예 · yes · true 만
+  const neg = v => /해당\s*없음|비해당|미해당|아님|없음|\bno\b|\bnot\b|false|N\/A/i.test(String(v || ''));
+  const yes = v => (/해당|대상|^\s*예\s*$|\byes\b|\btrue\b|^\s*[oO○●✓v]\s*$/i.test(String(v || ''))) && !neg(v);
+  // 특별관리: 법령대조표 '해당' 또는 MSDS 15번에 '특별관리물질'이라는 말이 분명히 있을 때만 ('관리대상유해물질'은 특별관리 아님)
+  const yesSp = v => /특별\s*관리\s*물질/.test(String(v || '')) && !neg(v) || /^\s*(해당|예|[oO○●✓])\s*$/.test(String(v || ''));
   const cycleOf = v => { const m = String(v || '').match(/(\d+)\s*개월/); return m ? m[1] + '개월' : ''; };
   const p = data.product || {};
   const comps = (data.components || []).map(c => {
@@ -3349,7 +3446,7 @@ function aiJudge_(data) {
       name: String(c.name || '').trim(), cas: cas, casRaw: String(c.cas || ''), casOk: ok, casNote: ci.fixed ? ci.why : (ok ? '' : (ci.why || '검증숫자 틀림 · MSDS 확인')),
       amount: String(c.amount || '').trim(), ra: chemraCompNorm_(c.ra),
       hc: hc.v, hcSrc: hc.src, we: we.v, weSrc: we.src,
-      managed: (L && yes(L.target)) || yes(r15.managed), special: (L && yes(L.special)) || yes(r15.special),
+      managed: (L && yes(L.target)) || yes(r15.managed), special: (L && /^\s*해당\s*$/.test(String(L.special || ''))) || (!(L && NOT_TARGET_RE.test(String(L.special || '').trim())) && yesSp(r15.special)),
       evidence: { law: L ? { hc: L.hc, we: L.we, target: L.target, special: L.special } : null,
                   sheet: { hc: sheetHc, we: sheetWe, products: same.slice(0, 3).map(r => r.product) },
                   msds15: { hc: r15.healthCheck || '', we: r15.workEnv || '', managed: r15.managed || '', special: r15.special || '' } }
@@ -5190,6 +5287,8 @@ function chemOp_(req, s) {
     case 'chem.seedLaw': return chemSeedLaw_();
     case 'chem.apply': return chemApply_(req);
     case 'chem.lawImport': return chemLawImport_(req);
+    case 'chem.specialFix': return chemSpecialFix_(req);     // v21.67 법령대조표 특별관리 바로잡기
+    case 'chem.specialCheck': return chemSpecialCheck_(req); // v21.67 chemicals 시트 특별관리 체크 점검
     case 'chem.lawFetch': return chemLawFetch_(req);
     case 'chem.lawCycle': return chemLawCycle_(req);
     case 'law.status': return { success: true, hasOc: !!PROPS.getProperty('LAW_OC'), oc: lawOcMask_() };
