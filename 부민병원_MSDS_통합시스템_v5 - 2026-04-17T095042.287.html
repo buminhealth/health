@@ -4823,7 +4823,14 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
           '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input id="chemm-val" value="12개월" title="넣을 값 (특수검진 12개월 · 작업측정 6개월 · 관리대상 해당)" style="width:110px;padding:5px 8px;border:1px solid #C6C3BB;border-radius:4px;font:inherit">' +
           '<input id="chemm-src" value="시행규칙 별표22" title="출처 (법령에서 불러오면 시행일까지 자동)" style="width:320px;max-width:100%;padding:5px 8px;border:1px solid #C6C3BB;border-radius:4px;font:inherit"></div></details>' +
         '<button id="chemm-import" style="' + BTN_P + '">법령대조표에 넣기</button></div>' +
-      '<div id="chemm-import-msg" style="font-size:12px;margin-top:6px"></div></div>';
+      '<div id="chemm-import-msg" style="font-size:12px;margin-top:6px"></div></div>' +
+      '<div style="' + BOX + '" id="chemm-sp-box"><div style="font-weight:800;color:#3F7518;margin-bottom:6px">⑥ 특별관리물질 표시 바로잡기</div>' +
+      '<div style="font-size:12px;color:#5A5650;margin-bottom:8px;line-height:1.7">특별관리물질은 안전보건규칙 별표12 중 이름 뒤에 <b>(특별관리물질)</b> 표시가 있는 물질만입니다. 메탄올 · 이소프로필알코올 · 아세톤 같은 관리대상 유해물질은 특별관리물질이 아닙니다.<br>' +
+        '<b>A</b> 법령대조표의 \'특별관리\' 칸을 별표12 원문(⑤ 칸에 불러온 글, 없으면 법령 API)과 맞춰 봄 → 고른 것만 바로잡음. ' +
+        '<b>B</b> chemicals 시트에서 특별관리물질 체크가 성분과 맞지 않는 제품 → 고른 것만 고침 (A를 먼저).</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="chemm-spfix" style="' + BTN_P + '">A. 법령대조표 특별관리 점검</button>' +
+        '<button type="button" id="chemm-spchk" style="' + BTN + '">B. chemicals 시트 특별관리 점검</button></div>' +
+      '<div id="chemm-sp-out" style="margin-top:8px;font-size:12.5px"></div></div>';
     var DEF = { hc: ['12개월', '시행규칙 별표22'], we: ['6개월', '시행규칙 별표21'], target: ['해당', '안전보건규칙 별표12'], special: ['해당', '안전보건규칙 별표12 (특별관리)'] };
     // v20.6: 국가법령정보 OPEN API — 별표 원문을 칸에 채우고, 확인 후 [법령대조표에 넣기]
     var lawMsg = function(h){ document.getElementById('chemm-law-msg').innerHTML = h; };
@@ -4891,7 +4898,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       var x = await BMAUTH.post('chem.lawImport', { kind: kindNow, value: document.getElementById('chemm-val').value,
         src: document.getElementById('chemm-src').value, text: text });
       if(!x.success){ say(x.error || '실패', 'err'); return; }
-      say('법령대조표: 새로 ' + x.added + ' · 빈칸 채움 ' + x.updated + ' · 같음 ' + x.same + (x.keep6 ? ' · 별표23 6개월 유지 ' + x.keep6 : '') + (x.invalid ? ' · CAS 오류 ' + x.invalid : ''), 'ok');
+      say('법령대조표: 새로 ' + x.added + ' · 빈칸 채움 ' + x.updated + ' · 같음 ' + x.same + (x.keep6 ? ' · 별표23 6개월 유지 ' + x.keep6 : '') + (x.invalid ? ' · CAS 오류 ' + x.invalid : '') + (x.notSpecial ? ' · (특별관리물질) 표시 없는 ' + x.notSpecial + '종은 넣지 않음' : ''), 'ok');
       document.getElementById('chemm-paste').value = '';
       await open();
       var m = document.getElementById('chemm-import-msg');
@@ -4900,6 +4907,59 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       if(kindNow === 'hc' && (x.added || x.updated)){ var b6 = document.getElementById('chemm-cyc6'); if(b6) b6.click(); }
     };
 
+    // v21.67 ⑥ 특별관리물질 표시 바로잡기
+    var spOut = function(h){ var o = document.getElementById('chemm-sp-out'); if(o) o.innerHTML = h; };
+    var spTbl = function(head, rows){ return '<div style="overflow-x:auto;max-height:340px;overflow-y:auto;border:1px solid #DDDBD5;border-radius:6px;margin:6px 0"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>' +
+      head.map(function(h){ return '<th style="position:sticky;top:0;background:#F3F9ED;text-align:left;padding:6px 8px;border-bottom:1px solid #DDDBD5;white-space:nowrap">' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function(r){ return '<tr>' + r.map(function(c){ return '<td style="padding:5px 8px;border-bottom:1px solid #F0EFEB;vertical-align:top">' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>'; };
+    var spPicked = function(attr){ return [].map.call(document.querySelectorAll('#chemm-sp-out input[' + attr + ']:checked'), function(i){ return i.getAttribute(attr); }); };
+    document.getElementById('chemm-spfix').onclick = async function(){
+      spOut('<span style="color:#5A5650">별표12 원문과 맞춰 보는 중…</span>');
+      var t = document.getElementById('chemm-paste').value;
+      var x = await BMAUTH.post('chem.specialFix', { dry: true, text: /특별관리물질/.test(t) ? t : '' });
+      if(!x.success){ if(x.noOc){ ocForm(); spOut(''); } else spOut('<span style="color:#A3302A">' + esc(/unknown op/.test(x.error || '') ? '서버(Code.gs)를 v21.67 이상으로 배포하면 사용할 수 있습니다' : (x.error || '실패')) + '</span>'); return; }
+      var cb = function(cas){ return '<input type="checkbox" data-spcas="' + esc(cas) + '" checked aria-label="' + esc(cas) + ' 고르기">'; };
+      spOut('<div style="color:#345C12">별표12 원문의 특별관리물질 <b>' + x.truth.length + '</b>종 (' + esc(x.src || '') + ') 과 맞춰 봤습니다.</div>' +
+        (x.wrong.length ? '<b style="color:#A3302A">특별관리 \'해당\'인데 원문에 (특별관리물질) 표시가 없음 — ' + x.wrong.length + '종 → 비움</b>' +
+          spTbl(['고르기', 'CAS', '물질명', '관리대상'], x.wrong.map(function(r){ return [cb(r.cas), esc(r.cas), esc(r.name), esc(r.target || '')]; })) : '<div>잘못 표시된 물질 없음</div>') +
+        (x.missing.length ? '<b>원문에 (특별관리물질)인데 \'특별관리\'가 비어 있음 — ' + x.missing.length + '종 → 해당</b>' +
+          spTbl(['고르기', 'CAS', '물질명', '지금'], x.missing.map(function(r){ return [cb(r.cas), esc(r.cas), esc(r.name), esc(r.now || '(빈칸)')]; })) : '') +
+        (x.wrong.length || x.missing.length ? '<div style="text-align:right"><button type="button" id="chemm-spfix-go" style="' + BTN_P + '">고른 것 법령대조표에 바로잡기</button></div>' : '') +
+        '<details style="margin-top:6px"><summary style="cursor:pointer">원문의 특별관리물질 목록 보기</summary><div style="line-height:1.8;margin-top:4px">' + x.truth.map(function(t){ return esc(t.cas) + ' ' + esc(t.name); }).join('<br>') + '</div></details>');
+      var go = document.getElementById('chemm-spfix-go');
+      if(go) go.onclick = async function(){
+        var cas = spPicked('data-spcas'); if(!cas.length){ say('고른 물질이 없습니다', 'err'); return; }
+        if(!confirm('법령대조표 ' + cas.length + '종의 \'특별관리\' 칸을 별표12 원문에 맞게 바꿉니다.\n(출처 칸에 정리 기록이 남습니다)')) return;
+        go.disabled = true;
+        var y = await BMAUTH.post('chem.specialFix', { cas: cas, text: /특별관리물질/.test(t) ? t : '' });
+        if(!y.success){ go.disabled = false; say(y.error || '실패', 'err'); return; }
+        say('법령대조표 특별관리: 비움 ' + y.cleared + ' · 해당 ' + y.added + ' — 이어서 B로 chemicals 시트를 점검하세요', 'ok');
+        document.getElementById('chemm-spchk').click();
+      };
+    };
+    document.getElementById('chemm-spchk').onclick = async function(){
+      spOut('<span style="color:#5A5650">chemicals 시트를 점검하는 중…</span>');
+      var x = await BMAUTH.post('chem.specialCheck', { dry: true });
+      if(!x.success){ spOut('<span style="color:#A3302A">' + esc(/unknown op/.test(x.error || '') ? '서버(Code.gs)를 v21.67 이상으로 배포하면 사용할 수 있습니다' : (x.error || '실패')) + '</span>'); return; }
+      var comps = function(l){ return l.map(function(c){ return esc(c.name || '') + (c.cas ? ' <span style="color:#5A5650">' + esc(c.cas) + '</span>' : ''); }).join('<br>'); };
+      spOut('<div style="color:#345C12">법령대조표의 특별관리물질 <b>' + x.lawSpecial + '</b>종 기준으로 점검했습니다.' + (x.lawSpecial > 80 ? ' <b style="color:#A3302A">(너무 많습니다 — A를 먼저 하세요)</b>' : '') + '</div>' +
+        (x.wrong.length ? '<b style="color:#A3302A">특별관리물질 체크(o)인데 성분에 특별관리물질이 없음 — ' + x.wrong.length + '개 제품 → 체크 풀기</b>' +
+          spTbl(['고르기', '제품 (시트 줄)', '성분 · CAS'], x.wrong.map(function(p){ return ['<input type="checkbox" data-spoff="' + esc(p.name) + '" checked aria-label="' + esc(p.name) + ' 고르기">', esc(p.name) + ' <span style="color:#5A5650">(' + p.row + '줄)</span>', comps(p.comps)]; })) : '<div>체크가 잘못된 제품 없음</div>') +
+        (x.missing.length ? '<b>성분이 특별관리물질인데 체크가 없음 — ' + x.missing.length + '개 제품 → 체크 (함량 · 작업 확인 후 고르세요)</b>' +
+          spTbl(['고르기', '제품 (시트 줄)', '특별관리물질 성분'], x.missing.map(function(p){ return ['<input type="checkbox" data-spon="' + esc(p.name) + '" aria-label="' + esc(p.name) + ' 고르기">', esc(p.name) + ' <span style="color:#5A5650">(' + p.row + '줄)</span>', comps(p.comps)]; })) : '') +
+        (x.wrong.length || x.missing.length ? '<div style="text-align:right"><button type="button" id="chemm-spchk-go" style="' + BTN_P + '">고른 제품 chemicals 시트에 반영</button></div>' : ''));
+      var go = document.getElementById('chemm-spchk-go');
+      if(go) go.onclick = async function(){
+        var off = spPicked('data-spoff'), on = spPicked('data-spon');
+        if(!off.length && !on.length){ say('고른 제품이 없습니다', 'err'); return; }
+        if(!confirm('chemicals 시트: 특별관리물질 체크 풀기 ' + off.length + '개 · 체크 ' + on.length + '개 제품을 바꿉니다.')) return;
+        go.disabled = true;
+        var y = await BMAUTH.post('chem.specialCheck', { names: off, add: on });
+        if(!y.success){ go.disabled = false; say(y.error || '실패', 'err'); return; }
+        say('chemicals 시트 특별관리물질: 체크 풀기 ' + y.cleared + ' · 체크 ' + y.added, 'ok');
+        document.getElementById('chemm-spchk').click();
+      };
+    };
     document.getElementById('chemm-seed').onclick = async function(){
       var x = await BMAUTH.post('chem.seedLaw', {});
       say(x.success ? '법령대조표에 ' + x.added + '종 추가 (출처: 기존 시트 판정 · 고시 확인 필요)' : (x.error || '실패'), x.success ? 'ok' : 'err');
@@ -5625,7 +5685,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.66';
+  var SERVER_EXPECT = 'v21.67';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
