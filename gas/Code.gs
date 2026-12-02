@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.64 (2026-11-28)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.65 (2026-12-01)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -1065,10 +1065,23 @@ function saveRecord(p, s) {
           joinDates[i] || '', i < sigCount ? '✓ 서명완료' : '- 미서명', account]);
       });
     }
+    // v21.65 같은 일지 두 번 제출(버튼 두 번 · 응답 늦어 다시 누름) 막기: 같은 성명 · 교육구분 · 부서 · 시작일 · 종료일 줄이 이미 있으면 넣지 않음
+    let skipped = 0;
+    if (!isPpe && rows.length && sheet.getLastRow() >= 2) {
+      const v = sheet.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).trim()), ci = k => h.indexOf(k);
+      const kf = (ty, dp, nm, a, b) => [String(ty).trim(), baseDept_(dp), String(nm).trim(), String(a).trim().slice(0, 10), String(b || a).trim().slice(0, 10)].join('|');
+      if (ci('성명') >= 0 && ci('교육구분') >= 0) {
+        const have = new Set(v.slice(1).map(r => kf(r[ci('교육구분')], r[ci('교육부서')], r[ci('성명')], r[ci('교육시작일')], r[ci('교육종료일')])));
+        const keep = [];
+        rows.forEach(r => { const k = kf(r[2], r[3], r[10], r[5], r[6]); if (have.has(k)) { skipped++; return; } have.add(k); keep.push(r); });
+        rows.length = 0; keep.forEach(r => rows.push(r));
+      }
+    }
     if (rows.length) {
       sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length)
         .setValues(rows.map(r => r.map((v, i) => i === 0 ? v : safeCell_(v))));
     }
+    if (skipped && !rows.length) return { success: true, message: '이미 저장된 일지입니다 (중복 제출 건너뜀)', skipped: skipped };
   } finally {
     lock.releaseLock();
   }
@@ -2085,6 +2098,12 @@ function detectNewHiresLocked_() {
     (st.people || []).forEach(p => { if (p.status === '미이수' || p.status === '진행중') { todo[(p.no || '') + '|' + p.name] = p; todo['|' + p.name + '|' + p.dept] = p; } });
   } catch (_) { todo = null; }
   const created = [];
+  // v21.65 인사 등록 전에 부서가 교육일지를 낸 신규입사자: 부서장 메일(신규입사 · 화학물질 취급 확인)을 보내지 않음
+  //   (같은 이름 · 같은 부서 · 입사 30일 전 이후 일지. 교육 현황이 미이수/진행중이면 알림 줄만 '교육완료'로 남기고, 일지 종류가 다르면 맞추기에서 '교육대기'로 바뀜)
+  let ledg = [];
+  try { ledg = ledgerRows_().filter(r => !r.bulk); } catch (_) {}
+  const journalOf = e => ledg.filter(r => r.name === e.name && baseDept_(r.dept) === baseDept_(e.dept) && String(r.ds).slice(0, 10) >= addDays_(normDate_(e.joinDate), -NH_LATE_DAYS))
+    .map(r => String(r.ds).slice(0, 10)).sort()[0] || '';
   (readEmployees_() || []).forEach(e => {
     if (isResigned_(e) || !e.joinDate) return;
     const jd = new Date(normDate_(e.joinDate) + 'T00:00:00');
@@ -2099,12 +2118,18 @@ function detectNewHiresLocked_() {
                 '생성일시': nowKst_(), '사번': e.empNo, '이름': e.name, '부서': e.dept, '입사일': normDate_(e.joinDate),
                 '취급물질': chems.slice(0, 30).join(', '), '부서장이메일': deptEmail_(e.dept), '재알림횟수': '0',
                 '교육기한': addDays_(normDate_(e.joinDate), EDU_PERIOD_DAYS) };
+    const jd0 = journalOf(e);
+    if (jd0) {   // v21.65 이미 교육일지 제출 → 메일 없이 기록만
+      Object.assign(o, { '상태': '취급-교육완료', '취급여부': '예', '교육일지제출일': jd0, '회신메모': '알림 전 교육일지 제출로 확인 — 메일 보내지 않음' });
+    }
     nhSheet_().appendRow(NH_HEADER.map(h => safeCell_(o[h] || '')));
     o._row = nhSheet_().getLastRow();
-    o['상태'] = nhSend_(o, false) ? '회신대기' : '이메일없음';
-    if (o['상태'] === '회신대기') o['최초발송'] = nowKst_();
+    if (!jd0) {
+      o['상태'] = nhSend_(o, false) ? '회신대기' : '이메일없음';
+      if (o['상태'] === '회신대기') o['최초발송'] = nowKst_();
+    }
     nhWrite_(o);
-    created.push({ name: o['이름'], dept: o['부서'], status: o['상태'] });
+    created.push({ name: o['이름'], dept: o['부서'], status: o['상태'], noMail: !!jd0 });
   });
   /* v21.30 부서이동자도 같은 확인 요청 (예전엔 신규입사자만 → 부서이동으로 새 교육이 필요한 사람에게 알림이 없었음)
      · 교육 현황 '이동 확인 필요'인 사람 = 화학물질 부서로 옮겼는데 기존 기록이 새 부서 물질을 포함하지 않고 확인도 안 된 사람
@@ -3937,7 +3962,7 @@ function ledgerRows_() {
   const v = sh.getDataRange().getDisplayValues();
   const h = v[0].map(x => String(x).trim());
   const c = k => h.indexOf(k);
-  const C = { type: c('교육구분'), dept: c('교육부서'), chem: c('취급물질'), ds: c('교육시작일'), de: c('교육종료일'), hrs: c('총교육시간'), no: c('사번'), name: c('성명'), sig: c('서명여부') };
+  const C = { type: c('교육구분'), dept: c('교육부서'), chem: c('취급물질'), ds: c('교육시작일'), de: c('교육종료일'), hrs: c('총교육시간'), no: c('사번'), name: c('성명'), sig: c('서명여부'), join: c('입사일') };
   if (C.name < 0 || C.type < 0) return [];
   return v.slice(1).map((r, i) => [r, i + 2]).filter(x => String(x[0][C.name] || '').trim()).map(([r, row]) => ({
     row: row, sig: C.sig >= 0 ? String(r[C.sig] || '') : '',
@@ -3945,6 +3970,7 @@ function ledgerRows_() {
     no: C.no >= 0 ? String(r[C.no] || '').trim() : '', name: String(r[C.name]).trim(), dept: C.dept >= 0 ? String(r[C.dept] || '').trim() : '',
     type: String(r[C.type] || ''), special: /특별/.test(String(r[C.type] || '')), chem: C.chem >= 0 ? String(r[C.chem] || '') : '',
     ds: C.ds >= 0 ? String(r[C.ds] || '').trim() : '', de: C.de >= 0 ? String(r[C.de] || '').trim() : '',
+    join: C.join >= 0 ? String(r[C.join] || '').trim() : '',
     hrs: (() => { const m = String(C.hrs >= 0 ? r[C.hrs] : '').match(/(\d+(?:\.\d+)?)/); return m ? Number(m[1]) : 0; })()
   }));
 }
@@ -4612,13 +4638,28 @@ function monthlyReport_(req) {
   const empBy = {};
   emps.forEach(e => { empBy[pkey_(e.empNo, e.name)] = e; });
   const recsAll = ledgerRows_(), orphan = eduOrphans_(recsAll);
-  const recs = recsAll.filter(r => !orphan.has(r.row));
+  // v21.65 ① 사번 없이 낸 일지(예: 인사 등록 전 신규입사자)도 직원목록의 그 사람으로 붙임 (교육 현황과 같은 규칙) → 입사일 · 구분이 '확인 필요'로 빠지지 않음
+  //        ② 같은 일지를 두 번 제출한 줄(같은 사람 · 교육구분 · 부서 · 시작일 · 종료일)은 한 줄만 셈
+  const recs = (() => {
+    const live = recsAll.filter(r => !orphan.has(r.row)).map(r => Object.assign({}, r));
+    try {
+      ledgerOwners_(live, emps.filter(e => e.name)).forEach((rs, e) => {
+        if (!/^\d{6,}$/.test(String(e.empNo || ''))) return;
+        rs.forEach(r => { if (!/^\d{6,}$/.test(String(r.no || ''))) r.no = String(e.empNo); });
+      });
+    } catch (_) {}
+    const seen = {};
+    return live.filter(r => {
+      const k = pkey_(r.no, r.name) + '|' + (r.special ? 'S' : 'M') + '|' + baseDept_(r.dept) + '|' + String(r.ds).slice(0, 10) + '|' + String(r.de || r.ds).slice(0, 10);
+      if (seen[k]) return false; seen[k] = 1; return true;
+    });
+  })();
   const moves = deptMoves_();
   const mvc = moveConfirms_();
   const pBy = {};
   people.forEach(p => { pBy[pkey_(p.no, p.name)] = p; });
   const recsOf = k => recs.filter(r => pkey_(r.no, r.name) === k);
-  const joinOf = r => { const e = empBy[pkey_(r.no, r.name)]; return e ? normDate_(e.joinDate) || '' : ''; };
+  const joinOf = r => { const e = empBy[pkey_(r.no, r.name)]; return (e && normDate_(e.joinDate)) || normDate_(r.join) || ''; };   // v21.65 직원목록에 없으면 일지의 입사일
   const movedIn = (r) => moves.some(m => pkey_(m.no, m.name) === pkey_(r.no, r.name) && inR(m.date, from, to) && String(r.ds) >= m.date && sameDept_(deptAlias_(m.to), deptAlias_(r.dept)));
   // v21.62 교육 실시 구분: 신규입사(입사 30일 안) · 부서이동(이동 기록) · 부서이동 추정(입사 30일 넘었는데 이동 기록 없음) · 확인 필요(입사일 없음)
   // v21.64 신규입사 알림 시트: 신규입사로 알림 보낸 사람은 교육이 늦어도(입사 30일 넘음) 신규입사 · 부서이동 알림은 부서이동
