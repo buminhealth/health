@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.65 (2026-12-01)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.66 (2026-12-02)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -180,6 +180,7 @@ function doPost(e) {
       case 'ppe.repair': result = requireAdmin_(s) || ppeRepair_(); break;   // v21.31 시트에만 있는 보호구 기록 → 기록 파일로 복구
       case 'report.monthly': case 'report.period': result = requireAdmin_(s) || monthlyReport_(req); break;  // v21.27 월 보고서 · v21.28 기간(from ~ to)
       case 'rec.has':   result = requireLogin_(s) || recHas_(req, s); break;
+      case 'rec.withdraw': result = requireLogin_(s) || recWithdraw_(req, s); break;   // v21.66 부서: 결재 전 기록을 고쳐 다시 낼 때 예전 제출 거두기
       case 'backup.status': case 'backup.run': case 'backup.schedule':
                         result = requireAdmin_(s) || backupOp_(req); break;
       case 'emp.status': case 'emp.sync': case 'emp.merge': case 'hr.fetch': case 'emp.review': case 'emp.purgePreview': case 'emp.purge':
@@ -605,6 +606,58 @@ function recHas_(req, s) {
   const list = recordList_(JSON.parse(file.getBlob().getDataAsString('UTF-8')), RECORD_FILES[path]);
   const have = new Set(list.filter(r => r && hasImg_(r) && (s.role === 'admin' || sameDept_(r.dept, s.dept))).map(recordKey_));
   return { success: true, keys: (req.keys || []).filter(k => have.has(k)) };
+}
+
+/* v21.66 부서가 낸 기록을 결재(승인) 전에 고쳐 다시 낼 때: 새 기록을 낸 뒤 예전 기록을 거둠
+   · 교육일지 · 보호구: 기록 파일(결재 목록)에서 빼고 삭제표시(묘비) · 이력대장 시트는 같은 줄 중 가장 먼저 낸 한 줄을 '_삭제' 시트로 옮김
+   · 화학물질 보고서: 기록 파일에서 빼고 삭제표시 (대장 반영 전이므로 대장 시트는 그대로)
+   · 우리 부서 기록 · 아직 결재 안 된 것(반려 포함)만. 하나라도 안 되면 아무것도 안 바꿈 */
+function recWithdraw_(req, s) {
+  const cat = String(req.cat || '');
+  const path = { edu: 'records/edu_records.json', ppe: 'records/ppe_records.json', chem: 'records/chem_records.json' }[cat];
+  if (!path) return { success: false, error: '기록 종류를 확인하세요' };
+  const ids = Array.from(new Set((req.ids || []).map(x => String(x || '').trim()).filter(Boolean))).slice(0, 200);
+  if (!ids.length) return { success: false, error: '거둘 기록이 없습니다' };
+  const dec = cat === 'chem' ? clLedgerDecisions_() : {};
+  const by = s.role === 'admin' ? '보건관리자' : String(s.dept || '');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { success: false, error: '서버가 바쁩니다. 잠시 후 다시 시도하세요.' };
+  const removed = [], refused = [];
+  try {
+    const file = getFile_(path);
+    if (!file) return { success: false, error: '기록 파일이 없습니다' };
+    const data = JSON.parse(file.getBlob().getDataAsString('UTF-8') || '[]');
+    const shape = RECORD_FILES[path], list = recordList_(data, shape), want = new Set(ids), keep = [];
+    list.forEach(r => {
+      if (!r || !want.has(String(r.recordId || ''))) { keep.push(r); return; }
+      const own = s.role === 'admin' || sameDept_(r.dept || r.newDept || r.stopDept, s.dept);
+      const d = dec[r.recordId];
+      const done = cat === 'chem' ? !!(d && d['처리'] === '승인') : !!r.approved;
+      if (!own || done) { refused.push({ id: r.recordId, name: r.name || r.product || '', why: !own ? '다른 부서 기록' : '이미 결재(승인)된 기록' }); keep.push(r); return; }
+      removed.push(r); keep.push(null);
+    });
+    if (refused.length) return { success: false, error: refused[0].why + '이라 고칠 수 없습니다 (보건관리실 3293)', refused: refused };
+    if (!removed.length) return { success: true, removed: 0, sheet: 0 };
+    const text = JSON.stringify(recordShape_(data, keep.filter(Boolean), shape));
+    writeFile_(path, Utilities.newBlob(text).getBytes(), 'application/json', '');
+    try {   // 삭제표시: 예전 PC에 남은 사본이 다시 올라오지 않게
+      const cf = getFile_('records/admin_cfg.json');
+      const c = cf ? JSON.parse(cf.getBlob().getDataAsString('UTF-8') || '{}') : {};
+      const k = cat + '_deleted_ids', arr = Array.isArray(c[k]) ? c[k] : [];
+      removed.forEach(r => { if (arr.indexOf(r.recordId) < 0) arr.push(r.recordId); });
+      c[k] = arr;
+      writeFile_('records/admin_cfg.json', Utilities.newBlob(JSON.stringify(c)).getBytes(), 'application/json', '');
+    } catch (_) {}
+  } finally {
+    lock.releaseLock();
+  }
+  let sheet = 0;
+  if (cat !== 'chem') {
+    const sids = removed.map(r => ['w', r.name || '', r.empNo || '', r.dept || '', cat === 'ppe' ? '보호구지급' : (r.type || ''), String(r.dateStart || r.date || '').slice(0, 10)].join('|'));
+    try { sheet = (deleteSheetRecords({ ids: JSON.stringify(sids), category: cat, scope: 'first', before: Number(req.before) || 0, reason: '부서 수정 · 다시 제출 (' + by + ')', by: by }) || {}).deleted || 0; } catch (_) {}
+  }
+  try { eduCacheClear_(); } catch (_) {}
+  return { success: true, removed: removed.length, sheet: sheet, ids: removed.map(r => r.recordId) };
 }
 
 function recordKey_(r) {
@@ -1067,7 +1120,7 @@ function saveRecord(p, s) {
     }
     // v21.65 같은 일지 두 번 제출(버튼 두 번 · 응답 늦어 다시 누름) 막기: 같은 성명 · 교육구분 · 부서 · 시작일 · 종료일 줄이 이미 있으면 넣지 않음
     let skipped = 0;
-    if (!isPpe && rows.length && sheet.getLastRow() >= 2) {
+    if (!isPpe && rows.length && sheet.getLastRow() >= 2 && String(p.replacing || '') !== '1') {   // v21.66 고쳐 다시 내는 일지는 넣고, 예전 줄은 rec.withdraw가 지움
       const v = sheet.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).trim()), ci = k => h.indexOf(k);
       const kf = (ty, dp, nm, a, b) => [String(ty).trim(), baseDept_(dp), String(nm).trim(), String(a).trim().slice(0, 10), String(b || a).trim().slice(0, 10)].join('|');
       if (ci('성명') >= 0 && ci('교육구분') >= 0) {
@@ -1149,7 +1202,7 @@ function deleteSheetRecords(p) {
   // v21.9: scope=dup(결재 관리 삭제 · 중복 정리)이면 그 교육의 대장 줄을 하나는 꼭 남김 — 결재 목록의 사본을 지웠는데
   //        교육이력대장의 실제 이수 기록까지 지워져 '미이수'로 바뀌던 문제. scope=all(현황에서 직접 삭제)만 모두 지움.
   //        지우는 줄은 모두 '{교육|보호구}이력_삭제' 시트에 먼저 옮겨 둠 (되살리기 가능)
-  const scope = p.scope === 'all' ? 'all' : p.scope === 'one' ? 'one' : 'dup';
+  const scope = p.scope === 'all' ? 'all' : p.scope === 'one' ? 'one' : p.scope === 'first' ? 'first' : 'dup';   // v21.66 first: 가장 먼저 낸 줄 하나 (고쳐 다시 낸 줄은 남김)
   const targets = ids.map(id => String(id).split('|')).filter(a => a.length >= 6)
     .map(a => ({ name: a[1].replace(/\s+/g, ''), dept: a[3].replace(/\s+/g, ''), type: a[4], date: a[5].slice(0, 10) }));
   if (!targets.length) return { success: true, deleted: 0, kept: 0 };
@@ -1182,7 +1235,12 @@ function deleteSheetRecords(p) {
       return out;
     };
     const del = new Set();
+    // v21.66 first: 고쳐 다시 내기 시작한 때(before) 전에 낸 줄 중 가장 먼저 낸 줄 (새로 낸 줄은 절대 안 지움)
+    const cut = Number(p.before) || 0;
+    const subAt = r => { if (col['제출일시'] === undefined) return 0; const v = data[r][col['제출일시']];
+      if (v instanceof Date) return v.getTime(); const t = Date.parse(String(v || '').trim().replace(' ', 'T').replace(/\s.*$/, '')); return isNaN(t) ? 0 : t; };
     targets.forEach(t => {
+      if (scope === 'first') { const r0 = hitsOf(t).filter(r => !cut || !subAt(r) || subAt(r) < cut)[0]; if (r0 !== undefined) del.add(r0); return; }
       const rows = hitsOf(t).filter(r => !del.has(r));
       if (!rows.length) return;
       if (scope === 'dup') {
@@ -1197,7 +1255,7 @@ function deleteSheetRecords(p) {
     if (del.size) {
       const bak = eduSheet_(sheetName.replace('대장', '_삭제'), head.concat(['삭제일시', '삭제자', '삭제사유']));
       const when = nowKst_().replace('T', ' '), why = String(p.reason || (scope === 'dup' ? '결재 · 중복 정리' : '관리자 삭제')).slice(0, 100);
-      [...del].sort((a, b) => a - b).forEach(r => bak.appendRow(data[r].map(safeCell_).concat([when, '보건관리자', why])));
+      [...del].sort((a, b) => a - b).forEach(r => bak.appendRow(data[r].map(safeCell_).concat([when, String(p.by || '보건관리자').slice(0, 40), why])));
       [...del].sort((a, b) => b - a).forEach(r => { sheet.deleteRow(r + 1); deleted++; });
     }
   } finally {
