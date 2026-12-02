@@ -4247,7 +4247,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
           '<td style="' + TD + '">' + (rj ? '<span class="hm-tg bad">반려</span><div class="dv-rj">사유: ' + esc(r.rejectReason || '-') + '</div>'
                                           : '<span class="hm-tg ' + (r.approved ? 'ok">결재완료' : 'wait">결재대기') + '</span>') + '</td>' +
           '<td style="' + TD + ';white-space:nowrap"><button class="dv-btn" data-edu="' + esc(k) + '">보기</button>' +
-            (rj ? ' <button class="dv-btn p" data-redo="1">다시 작성</button>' : '') + '</td></tr>';
+            (!r.approved && r.recordId ? ' <button class="dv-btn p" data-edit="' + esc(k) + '" title="결재 전까지 고쳐 다시 낼 수 있습니다">' + (rj ? '고쳐서 다시 제출' : '수정') + '</button>' : '') + '</td></tr>';
       });
   }
   // 관리자 모드와 같은 미리보기: 저장된 기록(서명·사진 포함)으로 일지를 그림, 옛 일지는 원본 PDF
@@ -4268,9 +4268,9 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     if(bytes) showPdfModal(new Blob([bytes], { type: 'application/pdf' }), r.pdfFileName);
     else try{ toast('이 일지의 원본 PDF를 찾지 못했습니다 (보건관리자에게 문의)', 'err'); }catch(_){}
   }
-  var ppeShown = [], chemShown = [];
+  var ppeShown = [], chemShown = [], ppeGShown = [];
   function ppeRows(list){
-    ppeShown = [];
+    ppeShown = []; ppeGShown = [];
     var groups = {};
     list.forEach(function(r, i){ var k = r.submitted || r.recordId || ('#' + i); (groups[k] = groups[k] || []).push(r); });
     return Object.keys(groups).map(function(k){ return groups[k]; })
@@ -4280,11 +4280,13 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       .map(function(x){
         var r = x.g[0];
         var items = r.itemsStr || (Array.isArray(r.items) ? r.items.map(function(i){ return i.name + '×' + (i.qty || 1); }).join(', ') : '');
-        ppeShown.push(r);
+        ppeShown.push(r); ppeGShown.push(x.g);
+        var pOk = x.g.some(function(m){ return m.approved; }), pId = x.g.every(function(m){ return m.recordId; });
         return '<tr><td style="' + TD + ';white-space:nowrap">' + esc(x.date) + '</td>' +
           '<td style="' + TD + '">' + esc(x.g.map(function(p){ return p.name; }).filter(Boolean).join(', ')) + '</td>' +
           '<td style="' + TD + '">' + esc(items) + '</td>' +
-          '<td style="' + TD + '"><button class="dv-btn" data-ppe="' + (ppeShown.length - 1) + '">보기</button></td></tr>';
+          '<td style="' + TD + ';white-space:nowrap"><button class="dv-btn" data-ppe="' + (ppeShown.length - 1) + '">보기</button>' +
+            (!pOk && pId ? ' <button class="dv-btn p" data-ppeedit="' + (ppeShown.length - 1) + '">수정</button>' : '') + '</td></tr>';
       });
   }
   var chemLedger = {};   // v21.11 대장 반영 상태 (ledger.mine)
@@ -4302,7 +4304,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
           '<td style="' + TD + '">' + esc(r.name || '') + '</td>' +
           '<td style="' + TD + '">' + chemLedgerTag(chemLedger[r.recordId]) + '</td>' +
           '<td style="' + TD + ';white-space:nowrap"><button class="dv-btn" data-chem="' + (chemShown.length - 1) + '">보기</button>' +
-            ((chemLedger[r.recordId] || {}).status === '반려' ? ' <button class="dv-btn p" data-chemredo="1">다시 작성</button>' : '') + '</td></tr>';
+            ((chemLedger[r.recordId] || {}).status !== '대장 반영' && r.recordId && !(r.isNew && r.isStop) ? ' <button class="dv-btn p" data-chemedit="' + (chemShown.length - 1) + '">' + ((chemLedger[r.recordId] || {}).status === '반려' ? '고쳐서 다시 제출' : '수정') + '</button>' : '') + '</td></tr>';
       });
   }
 
@@ -4335,7 +4337,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     var tab = function(key, label, n){ return '<button type="button" class="dv-tab' + (dvTab === key ? ' on' : '') + '" data-tab="' + key + '">' + label + (n == null ? '' : '<small>' + n + '</small>') + '</button>'; };
     body.innerHTML =
       '<div class="dv-sum">' +
-        '<div class="dv-card' + (rjN ? ' bad' : '') + '"><span class="hm-tg bad">처리 필요</span><b>' + (e ? rjN + '<small>명</small>' : '-') + '</b><em>반려 · 사유 확인 후 다시 작성</em></div>' +
+        '<div class="dv-card' + (rjN ? ' bad' : '') + '"><span class="hm-tg bad">처리 필요</span><b>' + (e ? rjN + '<small>명</small>' : '-') + '</b><em>반려 · 사유 확인 후 [고쳐서 다시 제출]</em></div>' +
         '<div class="dv-card' + (wait ? ' wait' : '') + '"><span class="hm-tg wait">결재 대기</span><b>' + (e ? wait + '<small>명</small>' : '-') + '</b><em>교육일지 · 보건관리자 결재 중</em></div>' +
         '<div class="dv-card"><span class="hm-tg ok">결재 완료</span><b>' + (e ? done + '<small>명</small>' : '-') + '</b><em>교육일지 이수자</em></div>' +
         '<div class="dv-card"><span class="hm-tg">보호구 · 보고서</span><b>' + (p ? p.length : '-') + '<small>건</small> · ' + (c ? c.length : '-') + '<small>건</small></b><em>지급수령증 · 화학물질 보고서</em></div>' +
@@ -4369,6 +4371,10 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     try{ if(window.BMEDU) BMEDU.deptSection(document.getElementById('dv-edu')); }catch(_){}
     body.querySelectorAll('[data-redo]').forEach(function(b){ b.onclick = function(){ goTab((window.BMHOME && BMHOME.eduTab) ? BMHOME.eduTab() : 'edu2'); }; });
     body.querySelectorAll('[data-chemredo]').forEach(function(b){ b.onclick = function(){ goTab('chem'); }; });
+    // v21.66 결재 전 고쳐 다시 내기
+    body.querySelectorAll('[data-edit]').forEach(function(b){ b.onclick = function(){ if(window.BMEDIT) BMEDIT.edu(eduGroups[b.getAttribute('data-edit')]); }; });
+    body.querySelectorAll('[data-ppeedit]').forEach(function(b){ b.onclick = function(){ if(window.BMEDIT) BMEDIT.ppe(ppeGShown[+b.getAttribute('data-ppeedit')]); }; });
+    body.querySelectorAll('[data-chemedit]').forEach(function(b){ b.onclick = function(){ if(window.BMEDIT) BMEDIT.chem(chemShown[+b.getAttribute('data-chemedit')]); }; });
     // 보호구·화학물질: 관리자 모드의 미리보기 함수를 그대로 사용 (그 함수가 읽는 '화면 목록'에 이 기록만 넣어 호출)
     body.querySelectorAll('[data-ppe]').forEach(function(b){ b.onclick = function(){
       window._ppeCurrentFiltered = [ppeShown[+b.getAttribute('data-ppe')]]; viewPpeRecord(0); }; });
@@ -4394,7 +4400,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     pg.innerHTML =
       '<div class="dv-wrap"><div class="ph ph-row">' +
         '<div><div class="crumb"><b>부서현황</b></div><h1>' + esc(s.dept) + ' 부서현황</h1>' +
-        '<p>우리 부서가 제출한 기록만 보입니다 · 조회 전용 (수정 · 삭제는 보건관리실 3293)</p></div>' +
+        '<p>우리 부서가 제출한 기록만 보입니다 · 결재(승인) 전 기록은 [수정]으로 고쳐 다시 낼 수 있습니다 (결재 뒤 수정 · 삭제는 보건관리실 3293)</p></div>' +
         '<div class="dv-ctl"><select id="dv-range" aria-label="기간">' +
           '<option value="3">최근 3개월</option><option value="12">최근 1년</option><option value="0">전체</option></select>' +
         '<button id="dv-refresh" type="button" class="dv-btn">새로고침</button></div>' +
@@ -5619,7 +5625,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.65';
+  var SERVER_EXPECT = 'v21.66';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -8074,7 +8080,7 @@ function chemSigData(side){
   const data = ctx.getImageData(0,0,cv.width,cv.height).data;
   let hasInk = false;
   for(let i=3;i<data.length;i+=4){ if(data[i]>0){ hasInk=true; break; } }
-  return hasInk ? cv.toDataURL('image/png') : '';
+  return hasInk ? cv.toDataURL('image/png') : ((window.BMEDIT && BMEDIT.keepSig(side)) || '');   // v21.66 고쳐 다시 낼 때 새 서명이 없으면 예전 서명
 }
 
 /* ── 입력값 수집 ── */
@@ -8472,7 +8478,7 @@ function chemSaveRecord(d, fname){
       newSups: d.new.sups.map(s=>s.name+(s.phone?'('+s.phone+')':'')).join(', '),
       newPurpose: d.new.purpose,
       newMsds: d.new.msds,
-      newMsdsFileName: d.new.msdsFile ? d.new.msdsFile.name : '', // ★ 첨부 파일명
+      newMsdsFileName: d.new.msdsFile ? d.new.msdsFile.name : ((window.BMEDIT && BMEDIT.keepMsds('new')) || ''), // ★ 첨부 파일명 (v21.66 고쳐 다시 낼 때 예전 첨부)
       newWriter: d.new.writer,
       newSig: d.new.sig,
       // 중단
@@ -8721,7 +8727,7 @@ function e1DateCh(){
   const all=[];
   for(let d=new Date(s);d<=en;d.setDate(d.getDate()+1)){
     const dow=d.getDay();  // 0=일, 6=토
-    all.push({date:normalizeDate(d),dow:dow,selected:dow!==0&&dow!==6});
+    all.push({date:normalizeDate(d),dow:dow,selected:Array.isArray(e1._editDates)&&e1._editDates.length ? e1._editDates.indexOf(normalizeDate(d))>=0 : (dow!==0&&dow!==6)});   // v21.66 고쳐 다시 낼 때는 예전에 고른 교육일
   }
   e1._allDates=all;  // 후보 보관
   e1.dates=all.filter(x=>x.selected).map(x=>x.date);  // 선택된 날짜만
@@ -9338,7 +9344,7 @@ function buildSigBlocks(){
         </table>
       </div>
     </div>`).join('');
-  setTimeout(()=>{e1.dates.forEach((_,di)=>e1.parts.forEach((_,pi)=>initSig(di,pi)));},120);
+  setTimeout(()=>{e1.dates.forEach((_,di)=>e1.parts.forEach((_,pi)=>initSig(di,pi))); try{ if(window.BMEDIT) BMEDIT.redraw('e1'); }catch(_){} },120);
 }
 function initSig(di,pi){const cv=document.getElementById(`sig_${di}_${pi}`);if(!cv||cv._init)return;cv._init=true;cv.width=cv.offsetWidth||200;const ctx=cv.getContext('2d');let draw=false,lx=0,ly=0;const gp=e=>{const r=cv.getBoundingClientRect(),s=e.touches?e.touches[0]:e;return{x:s.clientX-r.left,y:s.clientY-r.top};};cv.addEventListener('mousedown',e=>{e.preventDefault();draw=true;const p=gp(e);lx=p.x;ly=p.y;},{passive:false});cv.addEventListener('touchstart',e=>{e.preventDefault();draw=true;const p=gp(e);lx=p.x;ly=p.y;},{passive:false});const mv=e=>{e.preventDefault();if(!draw)return;const p=gp(e);ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(p.x,p.y);ctx.strokeStyle='#1a2340';ctx.lineWidth=1.8;ctx.lineCap='round';ctx.stroke();lx=p.x;ly=p.y;if(!e1.sigData[di])e1.sigData[di]={};e1.sigData[di][pi]=cv.toDataURL();};cv.addEventListener('mousemove',mv,{passive:false});cv.addEventListener('touchmove',mv,{passive:false});['mouseup','touchend','mouseleave'].forEach(ev=>cv.addEventListener(ev,()=>draw=false));}
 function clrSig(di,pi){const cv=document.getElementById(`sig_${di}_${pi}`);if(cv){cv._init=false;cv.getContext('2d').clearRect(0,0,cv.width,cv.height);}if(e1.sigData[di])delete e1.sigData[di][pi];}
@@ -9474,7 +9480,7 @@ function buildE2SigBlocks(){
         </tbody>
       </table>
     </div>`;
-  setTimeout(()=>e2.parts.forEach((_,i)=>initE2Sig(i)),120);
+  setTimeout(()=>{ e2.parts.forEach((_,i)=>initE2Sig(i)); try{ if(window.BMEDIT) BMEDIT.redraw('e2'); }catch(_){} },120);
 }
 function initE2Sig(i){
   const cv=document.getElementById(`e2sig_${i}`);if(!cv||cv._init)return;cv._init=true;
@@ -13238,7 +13244,7 @@ function ppeSaveRecordsBatch(persons, pdfFileName, sigImgs){
       const L = ppeGroupLabels(persons.map(p=>({...p, sig:p.sig||''})));
       const itemNames = [...new Set(persons.flatMap(p=>(p.items||[]).map(it=>it.name)).filter(Boolean))];
       const cb='_ppeRec_'+Date.now();
-      window[cb]=res=>{delete window[cb];};
+      window[cb]=res=>{delete window[cb]; try{ if(res&&res.success&&window.BMEDIT&&BMEDIT.isFor('ppe')) BMEDIT.done('ppe'); }catch(_){} };
       const qs=[
         'action=record','type=보호구지급',
         'dept='+encodeURIComponent(L.depts.join(', ')),
@@ -13376,6 +13382,7 @@ function saveEduRecord(params){
     delete window[cb];
     if(res&&res.success){
       toast('GAS 시트 저장 완료','ok');
+      try{ if(window.BMEDIT && BMEDIT.isFor('edu')) BMEDIT.done('edu'); }catch(_){}
     } else {
       const err=res&&res.error?res.error:'응답 오류';
       toast('GAS 저장 실패: '+err+' (전체불러오기로 재조회 가능)','err');
@@ -13396,6 +13403,7 @@ function saveEduRecord(params){
     time:      params.time||'',
     totalHours: calcHours(params.time||'', params.days||'1'), // ★ calcHours 함수 활용
     sigCount:  params.sigCount||'0',
+    replacing: (window.BMEDIT && BMEDIT.isFor('edu')) ? '1' : '',   // v21.66 고쳐 다시 내는 일지
   };
   const qs=Object.entries(gasParams).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
   const sc=document.createElement('script');
@@ -22710,11 +22718,12 @@ var CRA = (function(){
   }
 
   /* ── 사용중단: 확인 창 → 지금 보고서 양식으로 제출 ── */
-  function askStop(p){
+  function askStop(p, pre){
+    pre = pre || {};
     var d = document.createElement('div'); d.id = 'cr-dlg';
     d.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="cr-dlg-t"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><b id="cr-dlg-t" style="font-size:18px">이 물질을 사용중단하시겠습니까?</b><button type="button" class="cr-btn" id="cr-dx" aria-label="닫기" style="min-height:36px;padding:0 10px">×</button></div>' +
       '<div class="cr-note ok"><b>' + esc(p.name) + '</b> · ' + esc(p.manufacturer || '') + '<br>부서: <b>' + esc(st.dept) + '</b></div>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label for="cr-dd">사용중단일</label><input id="cr-dd" type="date" value="' + today() + '"></div><div><label for="cr-dw">작성자 (부서의 장)</label><input id="cr-dw" placeholder="성명"></div></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px"><div><label for="cr-dd">사용중단일</label><input id="cr-dd" type="date" value="' + esc(pre.date || today()) + '"></div><div><label for="cr-ddoc">작성일 (보고서)</label><input id="cr-ddoc" type="date" value="' + esc(pre.docDate || today()) + '"></div><div><label for="cr-dw">작성자 (부서의 장)</label><input id="cr-dw" placeholder="성명" value="' + esc(pre.writer || '') + '"></div></div>' +
       '<div><label>서명</label><canvas id="cr-sig" aria-label="서명 칸"></canvas><button type="button" class="cr-btn" id="cr-sclr" style="min-height:30px;font-size:12px;margin-top:4px">서명 지우기</button></div>' +
       '<p class="cr-sub">[사용중단]을 누르면 지금과 같은 보고서(PDF)가 만들어져 보건관리실로 제출됩니다. <b>관리자가 승인하면</b> MSDS 목록 · 교육일지 · 관리요령에서 ' + esc(st.dept) + iga(st.dept) + ' 빠집니다.</p>' +
       '<div id="cr-dmsg"></div><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="cr-btn" id="cr-dc">취소</button><button type="button" class="cr-btn r" id="cr-dok">사용중단</button></div></div>';
@@ -22726,12 +22735,12 @@ var CRA = (function(){
     var sig = sigPad($('cr-sig')); $('cr-sclr').onclick = sig.clear;
     $('cr-dw').focus();
     $('cr-dok').onclick = async function(){
-      var date = $('cr-dd').value, w = $('cr-dw').value.trim(), m = $('cr-dmsg');
+      var date = $('cr-dd').value, w = $('cr-dw').value.trim(), m = $('cr-dmsg'), docD = ($('cr-ddoc') || {}).value || today();
       if(!date){ m.innerHTML = '<div class="cr-note err">사용중단일을 넣어 주세요</div>'; return; }
       if(!w){ m.innerHTML = '<div class="cr-note err">작성자 성명을 넣어 주세요</div>'; $('cr-dw').focus(); return; }
-      if(!sig.has()){ m.innerHTML = '<div class="cr-note err">서명을 해 주세요</div>'; return; }
+      if(!sig.has() && !pre.sig){ m.innerHTML = '<div class="cr-note err">서명을 해 주세요</div>'; return; }
       this.disabled = true; m.innerHTML = '<div class="cr-note" role="status"><span class="cr-spin" aria-hidden="true"></span>보고서를 만들어 제출하는 중…</div>';
-      var ok = await submitStop(p, date, w, sig.data());
+      var ok = await submitStop(p, date, w, sig.has() ? sig.data() : pre.sig, docD);
       if(ok){ shut(); say(p.name + ' 사용중단 보고서를 제출했습니다 — 보건관리실 승인 후 반영됩니다', 'ok'); open(); }
       else { this.disabled = false; m.innerHTML = '<div class="cr-note err">제출하지 못했습니다 — 잠시 뒤 다시 눌러 주세요</div>'; }
     };
@@ -22752,10 +22761,11 @@ var CRA = (function(){
   }
   function setVal(id, v){ var e = $(id); if(e) e.value = v; }
   function ensureOpt(id, v){ var s = $(id); if(!s || !v) return; if(![].some.call(s.options, function(o){ return o.value === v || o.text === v; })){ var o = document.createElement('option'); o.textContent = v; o.value = v; s.appendChild(o); } s.value = v; }
-  async function submitStop(p, date, writer, sigData){
+  async function submitStop(p, date, writer, sigData, docDate){
     try{
       chemReset();
       $('chem-c-stop').checked = true;
+      setVal('chem-doc-date', docDate || today());
       setVal('chem-d-stop', date); setVal('chem-prod-stop', p.name); ensureOpt('chem-dept-stop', st.dept);
       var comps = (p.components || []).filter(function(c){ return c.compName || c.casNumber; });
       chemState.stop.mats = comps.length ? comps.map(function(c){ return { name: String(c.compName || '').trim(), cas: String(c.casNumber || '').trim() }; }) : [{ name: '', cas: '' }];
@@ -22853,7 +22863,7 @@ var CRA = (function(){
       if(mode === 'new' && records().length > n0){ say('신규사용 보고서를 제출했습니다 — 보건관리실 승인 후 MSDS 목록 · 교육일지에 반영됩니다', 'ok'); open(); }
     };
   }
-  window.BMCR = { open: open, _openNew: openNew, _askStop: function(n){ var p = chems().filter(function(x){ return x.name === n; })[0]; if(p) askStop(p); }, _readMsds: readMsds, _st: st };
+  window.BMCR = { open: open, _openNew: openNew, _askStop: function(n, pre){ var p = chems().filter(function(x){ return x.name === n; })[0]; if(!p) return false; askStop(p, pre); return true; }, _readMsds: readMsds, _st: st };
 })();
 </script>
 
@@ -24041,6 +24051,174 @@ button:focus-visible,a:focus-visible,.fc:focus-visible,select:focus-visible,inpu
   #apv-list .apv-row > :nth-child(2){display:none}
 }
 </style>
+<script>
+/* v21.66 부서: 낸 보고서를 결재(승인) 전까지 고쳐 다시 내기
+   · 부서현황 [수정] → 그 양식(MSDS 교육일지 · 특별교육일지 · 보호구 지급수령증 · 화학물질 보고서)에 예전 내용 · 서명 · 사진을 채움
+   · 고친 뒤 끝까지 제출 → 새 기록이 저장되면 서버(rec.withdraw)가 예전 제출을 거둠 (결재 목록 · 이력대장에서 빠지고 '_삭제' 시트에 보관)
+   · 이미 결재(승인)된 기록은 서버가 거절 → 보건관리실 문의 */
+window.BMEDIT = (function(){
+  var cur = null;
+  var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var say = function(m, t){ try{ toast(m, t || 'info'); }catch(_){} };
+  var $ = function(id){ return document.getElementById(id); };
+  function bar(){
+    var old = $('bm-edit-bar'); if(old) old.remove();
+    if(!cur) return;
+    var host = $(cur.pg); if(!host) return;
+    var d = document.createElement('div'); d.id = 'bm-edit-bar'; d.setAttribute('role', 'status');
+    d.style.cssText = 'position:sticky;top:0;z-index:50;margin:0 0 12px;padding:10px 14px;border:2px solid #E9C46A;background:#FFF8E6;border-radius:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;color:#6E4A00';
+    d.innerHTML = '<b>수정 중</b><span style="flex:1;min-width:200px">' + esc(cur.label) + ' — 고친 뒤 끝까지 제출하면 <b>예전 제출이 새 내용으로 바뀝니다</b> (결재 전까지)</span>' +
+      '<button type="button" class="dv-btn" id="bm-edit-x">수정 취소</button>';
+    host.insertBefore(d, host.firstChild);
+    $('bm-edit-x').onclick = function(){ cancel(); say('수정을 취소했습니다 — 예전 제출은 그대로입니다'); };
+  }
+  function cancel(){ cur = null; bar(); }
+  function begin(o){ cur = o; cur.at = Date.now(); bar(); }
+  function isFor(cat){ return !!(cur && cur.cat === cat); }
+  function dropLocal(c){
+    var key = { edu: 'bm_edu_records', ppe: 'bm_ppe_records', chem: 'bm_chem_records' }[c.cat], set = new Set(c.ids);
+    try{ var a = JSON.parse(localStorage.getItem(key) || '[]'); localStorage.setItem(key, JSON.stringify(a.filter(function(r){ return !set.has(r && r.recordId); }))); }catch(_){}
+    try{ if(typeof BM !== 'undefined' && BM.getTombstones && BM.saveTombstones){ var t = BM.getTombstones(c.cat); c.ids.forEach(function(i){ t.add(i); }); BM.saveTombstones(c.cat, t); } }catch(_){}
+  }
+  async function done(cat){
+    if(!isFor(cat)) return;
+    var c = cur; cur = null; bar();
+    try{
+      var r = await BMAUTH.post('rec.withdraw', { cat: c.cat, ids: c.ids, before: c.at });
+      if(r && r.success){ dropLocal(c); say('고친 내용으로 다시 제출했습니다 — 예전 제출은 거뒀습니다', 'ok'); }
+      else say('새로 제출했지만 예전 제출을 거두지 못했습니다: ' + ((r && r.error) || '응답 없음') + ' — 보건관리실(3293)에 알려 주세요', 'err');
+    }catch(e){ say('예전 제출을 거두지 못했습니다 — 보건관리실(3293)에 알려 주세요', 'err'); }
+    try{ if(window.BMDEPT && BMDEPT.render) setTimeout(BMDEPT.render, 1500); }catch(_){}
+  }
+  function ensureOpt(sel, v){
+    if(!sel || !v) return;
+    if(![].some.call(sel.options || [], function(o){ return o.value === v; })){ var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); }
+    sel.value = v;
+  }
+  function draw(id, src){
+    var cv = $(id); if(!cv || !src) return;
+    var im = new Image();
+    im.onload = function(){ var c = cv.getContext('2d'), sc = Math.min(cv.width / im.width, cv.height / im.height, 1); c.drawImage(im, (cv.width - im.width * sc) / 2, (cv.height - im.height * sc) / 2, im.width * sc, im.height * sc); };
+    im.src = src;
+  }
+  function splitList(s){ return String(s || '').split(/,\s*(?![^()]*\))/).map(function(x){ return x.trim(); }).filter(Boolean); }
+  function pickChems(k, chem){
+    var want = splitList(chem), grid = $(k + '-chem-grid'); if(!grid) return;
+    var have = [].map.call(grid.querySelectorAll('input[type=checkbox]'), function(cb){ return cb.value; });
+    grid.querySelectorAll('input[type=checkbox]').forEach(function(cb, i){
+      cb.checked = want.indexOf(cb.value) >= 0;
+      var chip = $(k + '_chip_' + i); if(chip) chip.className = 'chem-chip' + (cb.checked ? ' sel' : '');
+    });
+    want.filter(function(w){ return have.indexOf(w) < 0; }).forEach(function(w){ var inp = $(k + '-chem-manual'); if(inp && typeof addManualChem === 'function'){ inp.value = w; addManualChem(k); } });
+    if(typeof updateChemSel === 'function') updateChemSel(k);
+  }
+
+  // ── 교육일지 (MSDS · 특별)
+  function edu(members){
+    members = (members || []).filter(Boolean);
+    var r = members[0]; if(!r) return;
+    if(members.some(function(m){ return m.approved; })){ say('이미 결재된 일지는 고칠 수 없습니다 (보건관리실 3293)', 'err'); return; }
+    var isS = String(r.type || '').indexOf('특별') >= 0, k = isS ? 'e1' : 'e2';
+    goTab(isS ? 'edu1' : 'edu2');
+    if(isS) e1Reset(); else e2Reset();
+    var D = function(id, v){ var e = $(k + '-' + id); if(e && v != null && v !== '') e.value = v; };
+    ensureOpt($(k + '-dept'), r.dept);
+    if(isS){ e1.dept = r.dept; e1DeptCh(); } else { e2.dept = r.dept; e2DeptCh(); }
+    pickChems(k, r.chem);
+    D('ds', r.dateStart); if(isS) D('de', r.dateEnd || r.dateStart);
+    D('time', r.time); D('place', r.place); D('mth', r.method); D('instr', r.instructor); D('indiv', r.indiv); D('common', r.common);
+    var parts = members.map(function(m){ return { name: m.name, join: m.joinDate || '', empNo: m.empNo || '' }; });
+    var sig = {}, sigDay = {};
+    members.forEach(function(m){ if(m.sigImg) sig[m.name] = m.sigImg; });
+    var holder = members.filter(function(m){ return m.sigsByDay; })[0], days = (members.filter(function(m){ return Array.isArray(m.eduDates) && m.eduDates.length; })[0] || {}).eduDates || [];
+    if(holder) Object.keys(holder.sigsByDay).forEach(function(di){ var day = days[+di]; var row = holder.sigsByDay[di] || {}; Object.keys(row).forEach(function(i){ if(members[+i] && row[i] && day) sigDay[day + '|' + members[+i].name] = row[i]; }); });
+    if(isS){
+      e1.parts = parts; renderE1Parts();
+      e1._editDates = days.slice();
+      if(typeof e1DateCh === 'function') e1DateCh();
+      var ph = (members.filter(function(m){ return Array.isArray(m.photos) && m.photos.some(Boolean); })[0] || {}).photos || [];
+      ph.slice(0, 4).forEach(function(src, i){ if(!src) return; e1.photos[i] = src; var img = $('e1ph' + i); if(img){ img.src = src; img.style.display = 'block'; } var sl = $('e1ps' + i); if(sl) sl.querySelectorAll('span').forEach(function(s){ s.style.display = 'none'; }); });
+    } else { e2.parts = parts; renderE2Parts(); }
+    begin({ cat: 'edu', kind: k, ids: members.map(function(m){ return m.recordId; }).filter(Boolean), pg: isS ? 'pg-edu1' : 'pg-edu2',
+            label: (isS ? '특별안전보건교육일지' : 'MSDS 교육일지') + ' · ' + r.dept + ' · ' + r.dateStart + ' · ' + members.map(function(m){ return m.name; }).join(', '), sig: sig, sigDay: sigDay });
+    say('예전 내용을 채웠습니다 — 고칠 곳을 고친 뒤 단계를 넘겨 제출하세요 (서명은 그대로 · 새 대상자만 서명)', 'ok');
+  }
+  // 서명 칸을 만든 뒤 예전 서명을 다시 그림 (이름으로 맞춤 · 이미 새로 한 서명은 그대로)
+  function redraw(k){
+    if(!cur || cur.cat !== 'edu') return;
+    if(k === 'e2') e2.parts.forEach(function(p, i){ var s = cur.sig[p.name]; if(s && !e2.sigData[i]){ e2.sigData[i] = s; draw('e2sig_' + i, s); } });
+    else e1.dates.forEach(function(day, di){ e1.parts.forEach(function(p, pi){
+      var s = cur.sigDay[day + '|' + p.name] || (e1.dates.length === 1 ? cur.sig[p.name] : '');
+      if(s && !(e1.sigData[di] && e1.sigData[di][pi])){ (e1.sigData[di] = e1.sigData[di] || {})[pi] = s; draw('sig_' + di + '_' + pi, s); }
+    }); });
+  }
+
+  // ── 보호구 지급수령증 (한 번에 낸 묶음 전체)
+  function ppe(group){
+    group = (group || []).filter(Boolean);
+    if(!group.length) return;
+    if(group.some(function(m){ return m.approved; })){ say('이미 결재된 지급수령증은 고칠 수 없습니다 (보건관리실 3293)', 'err'); return; }
+    goTab('ppe');
+    try{ ppeReset(); }catch(_){}
+    ppePersons = group.map(function(r){ return { name: r.name, dept: r.dept, join: r.joinDate || '', empNo: r.empNo || '', date: r.date || r.dateStart || '',
+      items: Array.isArray(r.items) && r.items.length ? r.items.map(function(i){ return { name: i.name, qty: i.qty || 1 }; }) : splitList(r.itemsStr).map(function(t){ var m = t.match(/^(.*?)×(\d+)$/); return m ? { name: m[1], qty: +m[2] } : { name: t, qty: 1 }; }),
+      signed: '', sig: r.sigImg || '' }; });
+    renderPersonList(); renderPpeSigBlocks(); if(typeof ppeBuildPreview === 'function') ppeBuildPreview();
+    begin({ cat: 'ppe', ids: group.map(function(r){ return r.recordId; }).filter(Boolean), pg: 'pg-ppe', label: '보호구 지급수령증 · ' + (group[0].date || group[0].dateStart || '') + ' · ' + group.map(function(r){ return r.name; }).join(', ') });
+    say('예전 내용을 채웠습니다 — 고친 뒤 [저장 · 제출]하세요', 'ok');
+  }
+
+  // ── 화학물질 보고서
+  function chem(r){
+    if(!r) return;
+    if(r.isNew && r.isStop){ say('신규사용 · 사용중단을 함께 낸 보고서는 보건관리실(3293)에서 고칩니다', 'err'); return; }
+    goTab('chem');
+    var base = { cat: 'chem', ids: [r.recordId].filter(Boolean), pg: 'pg-chem', keepSig: {}, keepMsds: {} };
+    if(r.isStop){
+      if(!(window.BMCR && BMCR._askStop)){ say('이 화면에서는 고칠 수 없습니다', 'err'); return; }
+      begin(Object.assign(base, { label: '사용중단 보고서 · ' + (r.stopProduct || r.product) + ' · ' + (r.stopDate || '') }));
+      if(BMCR._askStop(r.stopProduct || r.product, { date: r.stopDate, docDate: r.docDate, writer: r.stopWriter, sig: r.stopSig }) === false){ cancel(); say('MSDS 목록에서 이 물질을 찾지 못했습니다 (보건관리실 3293)', 'err'); }
+      return;
+    }
+    if(!(window.BMCR && BMCR._openNew)){ say('이 화면에서는 고칠 수 없습니다', 'err'); return; }
+    BMCR._openNew();
+    var V = function(id, v){ var e = $('chem-' + id); if(e && v != null && v !== '') e.value = v; };
+    V('doc-date', r.docDate); V('d-new', r.newDate); V('prod-new', r.newProduct); ensureOpt($('chem-dept-new'), r.newDept);
+    V('loc-new', r.newLocation); V('pur-new', r.newPurpose); V('writer-new', r.newWriter);
+    splitList(r.newVolume).forEach(function(t){
+      var m = t.match(/^(.*?)(ml|L|g|kg|기타)$/); if(!m) return;
+      var cb = document.querySelector('[data-vol-unit="' + m[2] + '"][data-vol-side="new"]'), nm = document.querySelector('[data-vol-num-unit="' + m[2] + '"][data-vol-num-side="new"]');
+      if(cb){ cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); } if(nm){ nm.disabled = false; nm.value = m[1]; }
+    });
+    var pair = function(t){ var m = t.match(/^(.*)\(([^()]*)\)$/); return m ? [m[1].trim(), m[2].trim()] : [t, '']; };
+    var mats = splitList(r.newMats).map(function(t){ var p = pair(t); return { name: p[0], cas: p[1] }; });
+    var sups = splitList(r.newSups).map(function(t){ var p = pair(t); return { name: p[0], phone: p[1] }; });
+    if(mats.length){ chemState.new.mats = mats; chemRenderMats('new'); }
+    if(sups.length){ chemState.new.sups = sups; chemRenderSups('new'); }
+    var rd = $(r.newMsds === '예' ? 'chem-msds-new-y' : r.newMsds === '아니오' ? 'chem-msds-new-n' : '');
+    if(rd){ rd.checked = true; try{ chemMsdsToggle('new', r.newMsds === '예'); }catch(_){} }
+    base.keepSig.new = r.newSig || ''; base.keepMsds.new = r.newMsdsFileName || '';
+    if(r.newMsdsFileName){ var fn = $('chem-msds-fname-new'); if(fn) fn.innerHTML = '<b>' + esc(r.newMsdsFileName) + '</b> <span style="color:#94a3b8">(예전에 첨부한 파일 — 바꾸려면 새로 고르세요)</span>'; }
+    begin(Object.assign(base, { label: '신규사용 보고서 · ' + (r.newProduct || r.product) + ' · ' + (r.newDate || '') }));
+    say('예전 내용을 채웠습니다 — 고친 뒤 [PDF 생성 · 저장]하세요 (서명을 새로 안 하면 예전 서명 사용)', 'ok');
+  }
+  function keepSig(side){ return (cur && cur.cat === 'chem' && cur.keepSig && cur.keepSig[side]) || ''; }
+  function keepMsds(side){ return (cur && cur.cat === 'chem' && cur.keepMsds && cur.keepMsds[side]) || ''; }
+
+  // 화학물질 보고서: 저장되면 예전 보고서 거둠
+  var g0 = window.chemGenPDF;
+  if(typeof g0 === 'function'){
+    window.chemGenPDF = async function(){
+      var key = 'bm_chem_records', n0 = (JSON.parse(localStorage.getItem(key) || '[]') || []).length;
+      await g0.apply(this, arguments);
+      var n1 = (JSON.parse(localStorage.getItem(key) || '[]') || []).length;
+      if(isFor('chem') && n1 > n0) setTimeout(function(){ done('chem'); }, 1500);
+    };
+  }
+  return { edu: edu, ppe: ppe, chem: chem, redraw: redraw, done: done, cancel: cancel, isFor: isFor, keepSig: keepSig, keepMsds: keepMsds, _cur: function(){ return cur; } };
+})();
+
+</script>
 <style id="bm-kpi-compact">
 /* v21.53 통계 숫자 칸 — 결재 관리 · 대시보드 · 부서현황 · 대장 · 교육 보고서 · 보고서 공통: 높이 반, 폭은 내용만큼 */
 .adm-kpi,.dash-kpis.adm-kpi,.lg-kpi,.eb-kpis,.rp-kpis{display:flex!important;flex-wrap:wrap;gap:8px!important;margin-bottom:10px;grid-template-columns:none!important}
