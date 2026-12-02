@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.67 (2026-12-02)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.68 (2026-12-02)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -199,7 +199,7 @@ function doPost(e) {
       case 'guide.get': case 'guide.auto': case 'guide.extract': case 'guide.save': case 'guide.delete':
                         result = guideOp_(req, s); break;
       case 'ledger.list': case 'ledger.start': case 'ledger.import': case 'ledger.approve': case 'ledger.reject': case 'ledger.skip':
-      case 'ledger.add': case 'ledger.edit': case 'ledger.delete': case 'ledger.mine': case 'ledger.readFile':
+      case 'ledger.add': case 'ledger.edit': case 'ledger.delete': case 'ledger.mine': case 'ledger.readFile': case 'ledger.info':
                         result = clLedgerOp_(req, s); break;
       case 'help.ask': case 'help.meta': case 'help.lawRefresh': case 'help.faqList': case 'help.faqSave': case 'kosha.status': case 'kosha.setKey': case 'kosha.saveApis': case 'kosha.test':
                         result = helpOp_(req, s); break;
@@ -5965,7 +5965,7 @@ function clLedgerPlan_(r, rows) {
     if (x.side === 'stop') {
       let c = cand;
       if (x.sup && c.length > 1) { const m = c.filter(o => !o.sup || clLedgerNormSup_(o.sup) === clLedgerNormSup_(x.sup)); if (m.length) c = m; }
-      if (c.length === 1) { stopped[c[0].id] = 1; return Object.assign(x, { act: 'stop', rowId: c[0].id }); }
+      if (c.length === 1) { stopped[c[0].id] = 1; return Object.assign(x, { act: 'stop', rowId: c[0].id, start: c[0].start || '' }); }   // v21.68 반영 대기 줄에 신규사용일도
       if (!c.length) return Object.assign(x, { act: 'addStopped' });
       return Object.assign(x, { act: 'ask', ask: 'pickStop', cands: c.map(brief), def: c[0].id });
     }
@@ -6167,6 +6167,15 @@ function clChemDept_(name, dept, add) {
 }
 
 function clLedgerOp_(req, s) {
+  if (req.op === 'ledger.info') {   // v21.68 부서: 사용중단 보고서에 채울 신규사용일 · 업체 (대장에서 우리 부서 · 그 물질 줄, 쓰는 중인 줄 먼저)
+    const deny = requireLogin_(s);
+    if (deny) return deny;
+    const dept = s.role === 'admin' ? String(req.dept || '') : s.dept, k = clLedgerNormName_(req.name);
+    if (!k || !dept) return { success: true, start: '', sup: '' };
+    const rows = clLedgerRows_().filter(o => o.status !== '삭제' && sameDept_(o.dept, dept) && clLedgerNormName_(o.name) === k)
+      .sort((a, b) => (a.stop ? 1 : 0) - (b.stop ? 1 : 0) || String(b.start || '').localeCompare(String(a.start || '')));
+    return { success: true, start: rows[0] ? rows[0].start || '' : '', sup: rows[0] ? rows[0].sup || '' : '' };
+  }
   if (req.op === 'ledger.mine') {   // 부서: 우리 부서 보고서의 대장 반영 상태 (반려 사유)
     const deny = requireLogin_(s);
     if (deny) return deny;
