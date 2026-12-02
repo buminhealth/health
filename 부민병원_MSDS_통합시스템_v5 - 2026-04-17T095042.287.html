@@ -5685,7 +5685,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.67';
+  var SERVER_EXPECT = 'v21.68';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -20647,7 +20647,7 @@ self.addEventListener('fetch',e=>{
     var t = String(v == null ? '' : v).trim();
     if(!t) return '';
     if(/^\d{5}$/.test(t)){ var d = new Date(Date.UTC(1899, 11, 30) + (+t) * 86400000); return d.toISOString().slice(0, 10); }   // 엑셀 날짜 숫자
-    var m = t.match(/^(\d{2,4})\s*[.\-\/년]\s*(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})/);
+    var m = t.match(/^(\d{4}|\d{2})\s*[.\-\/년]\s*(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})(?!\d)/);   // v21.68 연도는 4자리 · 2자리만 (051-1-2 같은 전화번호를 날짜로 안 봄)
     if(!m) return '';
     var y = +m[1]; if(y < 100) y += 2000;
     if(+m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return '';
@@ -20727,7 +20727,7 @@ self.addEventListener('fetch',e=>{
         showPend.map(function(w){
           var x = w.x, p = w.p;
           return '<tr class="w"><td>' + esc(x.dept) + '</td><td style="font-weight:700">' + esc(x.name) + '</td>' +
-            '<td>' + (x.side === 'new' ? esc(x.date || '-') : '') + '</td><td style="font-weight:700">' + (x.side === 'stop' ? esc(x.date || '-') : '—') + '</td>' +
+            '<td>' + (x.side === 'new' ? esc(x.date || '-') : esc(x.start || '')) + '</td><td style="font-weight:700">' + (x.side === 'stop' ? esc(x.date || '-') : '—') + '</td>' +
             '<td><span class="lg-tg w">반영 대기</span></td>' + (function(){ var t = '화학물질 보고서 · ' + (p.docNo || '') + ' · ' + x.dept + ' 제출 ' + String(p.submitted).slice(0, 10) + ' · ' + (x.side === 'new' ? '신규사용' : '사용중단') + ' · ' + planText(x) + (p.writer ? ' · ' + p.writer : ''); return '<td class="lg-sub lg-src" title="' + esc(t) + '"><b style="color:#45423D">화학물질 보고서</b>' + esc(t.slice(8)) + '</td>'; })() +
             '<td style="white-space:nowrap"><button type="button" class="lg-btn s" data-view="' + esc(p.recordId) + '" title="부서가 작성한 보고서 그대로 보기">보고서 보기</button> <button type="button" class="lg-btn p s" data-ok="' + esc(p.recordId) + '">승인</button> <button type="button" class="lg-btn r s" data-rj="' + esc(p.recordId) + '">반려</button> <button type="button" class="lg-btn s" data-skip="' + esc(p.recordId) + '" title="대장과 관계없는 보고서 — 대장은 그대로 두고 목록에서 뺌">제외</button></td></tr>';
         }).join('') +
@@ -21000,9 +21000,19 @@ self.addEventListener('fetch',e=>{
     if(!table.length) return [];
     var h = table[0].map(function(x){ return String(x).replace(/\s/g, ''); });
     var find = function(re){ for(var i = 0; i < h.length; i++) if(re.test(h[i])) return i; return -1; };
-    var col = { dept: find(/부서/), name: find(/물질|제품|품명/), start: find(/사용일|신규|시작/), stop: find(/중단/), sup: find(/업체|제조|공급|회사/) };
+    var col = { dept: find(/부서/), name: find(/물질|제품|품명/), start: find(/신규사용일|사용일|사용시작|시작일|신규/), stop: find(/중단/), sup: -1 };   // v21.68 업체 · 연락처는 읽지 않음
     var hasHead = col.dept >= 0 && col.name >= 0;
-    if(!hasHead) col = { dept: 0, name: 1, start: 2, stop: 3, sup: 4 };
+    if(!hasHead){
+      // v21.68 제목 줄이 없으면: 날짜가 적힌 열 중 앞 = 신규사용일 · 다음 = 중단일, 글자 열 앞의 두 개 = 부서 · 물질명 (회사명 · 연락처 열은 건너뜀)
+      var wd = table.reduce(function(m, r){ return Math.max(m, r.length); }, 0), dc = [], tc = [];
+      for(var ci = 0; ci < wd; ci++){
+        var vals = table.map(function(r){ return String(r[ci] == null ? '' : r[ci]).trim(); }).filter(Boolean);
+        if(!vals.length) continue;
+        if(vals.filter(function(v){ return pdate(v); }).length >= Math.ceil(vals.length / 2)) dc.push(ci);
+        else if(!vals.every(function(v){ return /^[\d\s()+\-~.]+$/.test(v); })) tc.push(ci);
+      }
+      col = { dept: tc[0] != null ? tc[0] : 0, name: tc[1] != null ? tc[1] : 1, start: dc[0] != null ? dc[0] : -1, stop: dc[1] != null ? dc[1] : -1, sup: -1 };
+    }
     if(hasHead && col.start === col.stop) col.start = -1;
     var g = function(r, k){ return col[k] >= 0 && r[col[k]] != null ? String(r[col[k]]).trim() : ''; };
     return table.slice(hasHead ? 1 : 0).map(function(r, i){
@@ -21018,10 +21028,8 @@ self.addEventListener('fetch',e=>{
     var dl = Object.keys(depts).sort(function(a, b){ return a.localeCompare(b, 'ko'); });
     var dByNorm = {}; dl.forEach(function(d){ dByNorm[normDept(d)] = d; });
     rows.forEach(function(r){
-      r.nameFix = ''; r.deptFix = '';
-      if(pm[r.name]) r.nm = 'same';
-      else if(byNorm[normName(r.name)]){ r.nm = 'similar'; r.nameFix = byNorm[normName(r.name)]; }
-      else r.nm = 'none';
+      r.nameFix = ''; r.deptFix = ''; r.sup = '';
+      r.nm = 'same';   // v21.68 MSDS 목록 대조 안 함 (물질명은 파일 그대로)
       if(!dl.length || depts[r.dept]) r.dp = 'ok';
       else if(dByNorm[normDept(r.dept)]){ r.dp = 'ok'; r.deptFix = dByNorm[normDept(r.dept)]; }
       else {
@@ -21082,18 +21090,18 @@ self.addEventListener('fetch',e=>{
     el.innerHTML =
       (rows.some(function(r){ return r.splitFrom; }) ? '<div class="lg-note" style="background:#EEF6E6;color:#345C12">한 칸에 부서가 여러 개 적힌 줄은 <b>부서마다 한 줄로 나눠</b> 넣습니다. 그래야 나중에 한 부서만 중단해도 그 부서 줄에만 사용중단일이 찍힙니다.</div>' : '') +
       '<div class="lg-bar" style="justify-content:space-between"><b style="font-size:16px">미리보기 — ' + rows.length + '줄</b><span style="display:flex;flex-wrap:wrap;gap:6px">' +
-        '<span class="lg-tg on">MSDS 목록과 같음 ' + n(function(r){ return r.nm === 'same'; }) + '</span><span class="lg-tg w">비슷한 이름 ' + n(function(r){ return r.nm === 'similar'; }) + '</span>' +
-        '<span class="lg-tg bad">확인 필요 ' + n(function(r){ return r.nm === 'none' || r.dp === 'check' || r.bad; }) + '</span></span></div>' +
-      '<div class="lg-tw" style="max-height:420px;overflow:auto"><table class="lg-tbl" style="min-width:860px"><tr><th>줄</th><th>부서</th><th>물질명</th><th>사용일</th><th>중단일</th><th>MSDS 목록 대조</th></tr>' +
+        '<span class="lg-tg on">넣을 줄 ' + n(function(r){ return r.dept && r.name; }) + '</span><span class="lg-tg off">중단일 있음 ' + n(function(r){ return r.stop; }) + '</span>' +
+        '<span class="lg-tg bad">확인 필요 ' + n(function(r){ return r.dp === 'check' || r.bad; }) + '</span></span></div>' +
+      '<div class="lg-tw" style="max-height:420px;overflow:auto"><table class="lg-tbl" style="min-width:860px"><tr><th>줄</th><th>부서</th><th>물질명</th><th>신규사용일</th><th>중단일</th><th>확인</th></tr>' +
         rows.map(function(r, i){
           var chk = [];
           if(r.bad) chk.push('<span style="color:#8A1F17;font-weight:700">' + (!r.dept || !r.name ? '부서 · 물질명 없음 — 넣지 않음' : '날짜를 읽지 못함 (' + esc(r.startRaw && !r.start ? r.startRaw : r.stopRaw) + ') — 빈칸으로 넣음') + '</span>');
           if(r.dp === 'check') chk.push('<label style="display:flex;align-items:center;gap:6px;color:#8A1F17;font-weight:700">부서 이름 확인 → ' + dsel(r, i) + '</label>');
           if(r.nm === 'similar') chk.push('<label style="display:flex;align-items:center;gap:6px;color:#6E4A00;font-weight:700">비슷한 이름 → <select class="fc" data-nfix="' + i + '" style="width:auto"><option value="' + esc(r.nameFix) + '">' + esc(r.nameFix) + ' 로 맞춤</option><option value="">이 이름 그대로</option></select></label>');
           if(r.nm === 'none' && r.name) chk.push('<span style="color:#8A1F17;font-weight:700">MSDS 목록에 없음 — 그래도 대장에 넣음</span>');
-          if(!chk.length) chk.push('<span style="color:#2F5A10;font-weight:700">같음' + (r.stop ? ' · 중단으로 넣음' : '') + '</span>');
+          if(!chk.length) chk.push('<span style="color:#2F5A10;font-weight:700">' + (r.stop ? '중단으로 넣음' : '사용 중으로 넣음') + '</span>');
           if(r.splitFrom) chk.unshift('<span style="color:#3F7518;font-weight:700">부서 칸 \'' + esc(r.splitFrom) + '\' → ' + r.splitN + '개 부서로 나눠 넣음 (' + (r.splitK + 1) + '/' + r.splitN + ')</span>');
-          return '<tr class="' + (r.dp === 'check' || r.nm === 'none' || r.bad ? '' : (r.nm === 'similar' ? 'w' : '')) + '"' + (r.dp === 'check' || r.nm === 'none' || r.bad ? ' style="background:#FCEDEB"' : '') + '><td>' + r.line + '</td><td>' + esc(r.dept) + '</td><td style="font-weight:700">' + esc(r.name) + '</td>' +
+          return '<tr' + (r.dp === 'check' || r.bad ? ' style="background:#FCEDEB"' : '') + '><td>' + r.line + '</td><td>' + esc(r.dept) + '</td><td style="font-weight:700">' + esc(r.name) + '</td>' +
             '<td>' + esc(r.start || r.startRaw || '—') + '</td><td>' + esc(r.stop || r.stopRaw || '—') + '</td><td>' + chk.join('<br>') + '</td></tr>';
         }).join('') + '</table></div>' +
       (imp.warn && imp.warn.length ? '<div class="lg-note" style="margin-top:8px">AI가 읽기 어려웠던 부분: ' + imp.warn.map(esc).join(' · ') + '</div>' : '') +
@@ -21598,11 +21606,23 @@ var CRA = (function(){
     if(nSync) say('MSDS 목록에서 부서가 바뀐 평가 ' + nSync + '개의 부서를 맞췄습니다 (' + (st.deptSyncLog || []).slice(0, 3).join(' · ') + (nSync > 3 ? ' 외' : '') + ')', 'ok');
   }
   function savedOf(name){ return rowsOf(name)[0]; }
-  function names(){
+  function names(withStop){
     var pm = products(), out = Object.keys(pm);
     (st.rows || []).forEach(function(r){ if(out.indexOf(r.product) < 0) out.push(r.product); });
+    if(!withStop) out = out.filter(function(n){ return !stoppedN(n); });
     return out.sort(function(a, b){ return a.localeCompare(b, 'ko'); });
   }
+  /* v21.68 사용중단: 사용중단 보고서 승인으로 MSDS 목록 부서 칸에서 모든 부서가 빠진 물질 · 중단된 부서만 맡은 부서별 평가는
+     평가 대상(목록 · 정기평가)에서 뺌. 평가 기록은 지우지 않고 [사용중단] 보기에서 그대로 봄 */
+  function stoppedN(n){ var p = products()[n]; return !!p && !splitD(msdsDept(n)).length; }
+  function stoppedR(r){
+    if(!r) return false;
+    if(stoppedN(r.product)) return true;
+    if(!keyOf(r)) return false;
+    var list = splitD(msdsDept(r.product)); if(!list.length || !products()[r.product]) return false;
+    return !splitD(r.dept).some(function(d){ return list.some(function(x){ return sameD(x, d) || (isWard(d) && x === '병동'); }); });
+  }
+  function nStop(){ return names(true).filter(function(n){ return stoppedN(n) || rowsOf(n).some(stoppedR); }).length; }
   function draw(){
     var body = $('cra-body'); if(!body) return;
     var all = names(), done = all.filter(function(n){ return savedOf(n); }).length;
@@ -21724,10 +21744,11 @@ var CRA = (function(){
   }
   function drawList(){
     if(!$('cra-n') || !$('cra-list')) return;   // v21.50 저장 중에 다른 탭으로 옮기면 목록이 없음
-    var pm = products(), q = st.q.trim().toLowerCase(), all = names();
+    var pm = products(), q = st.q.trim().toLowerCase(), all = st.lf === 'stop' ? names(true).filter(function(n){ return stoppedN(n) || rowsOf(n).some(stoppedR); }) : names();
     var nT = all.filter(function(n){ return !savedOf(n); }).length;
     $('cra-n').textContent = all.length + '개';
-    $('cra-lf').innerHTML = [['all', '전체'], ['todo', '평가 전 ' + nT], ['done', '평가 완료 ' + (all.length - nT)], ['bad', '최종 허용 불가']].map(function(f){ return '<button type="button" class="cra-btn s' + (st.lf === f[0] ? ' p' : '') + '" data-lf="' + f[0] + '"' + (f[0] === 'bad' ? ' title="감소대책을 한 뒤(개선 후)에도 허용 불가인 물질"' : '') + '>' + f[1] + '</button>'; }).join('');
+    var nS = nStop();
+    $('cra-lf').innerHTML = [['all', '전체'], ['todo', '평가 전 ' + nT], ['done', '평가 완료 ' + (all.length - nT)], ['bad', '최종 허용 불가']].concat(nS || st.lf === 'stop' ? [['stop', '사용중단 ' + nS]] : []).map(function(f){ return '<button type="button" class="cra-btn s' + (st.lf === f[0] ? ' p' : '') + '" data-lf="' + f[0] + '"' + (f[0] === 'bad' ? ' title="감소대책을 한 뒤(개선 후)에도 허용 불가인 물질"' : f[0] === 'stop' ? ' title="사용중단 보고서가 승인된 물질 · 부서 — 평가 대상에서 빠짐 (기록은 그대로)"' : '') + '>' + f[1] + '</button>'; }).join('');
     // v21.54 부서 보기: '' 전체 물질 · '__g' 부서별로 묶어 보기 · 부서 이름 = 그 부서만
     var dl = allDepts(), ld = $('cra-ld');
     if(st.ld && st.ld !== '__g' && dl.indexOf(st.ld) < 0) st.ld = '';
@@ -21766,7 +21787,7 @@ var CRA = (function(){
   }
   // 물질의 부서마다 맡은 평가 (부서별 평가 → 그 부서 · 나머지 MSDS 목록 부서는 '전체' 평가 · 아무 평가에도 없으면 평가 전)
   function deptMap(n){
-    var rs = rowsOf(n), list = splitD(msdsDept(n)), out = [], seen = {};
+    var rs = rowsOf(n).filter(function(r){ return st.lf === 'stop' || !stoppedR(r); }), list = splitD(msdsDept(n)), out = [], seen = {};
     rs.slice().sort(function(a, b){ return (keyOf(a) ? 0 : 1) - (keyOf(b) ? 0 : 1); }).forEach(function(r){ var it = itemOf(r), ds = it.deptAll && list.length ? availD(it) : splitD(r.dept); ds.forEach(function(d){ if(!seen[d]){ seen[d] = 1; out.push({ d: d, r: r }); } }); });
     var all = rs.filter(function(r){ return !keyOf(r); })[0];
     list.forEach(function(d){ if(!seen[d]){ seen[d] = 1; out.push({ d: d, r: all && itemOf(all).deptAll ? all : null }); } });
@@ -22079,6 +22100,7 @@ var CRA = (function(){
       { id: 'p', t: '개선예정일이 지난 감소대책', s: '완료일이 비어 있음 — 했으면 완료일, 못 했으면 예정일 다시', c: 'no', items: [] },
       { id: 'b', t: '감소대책 뒤에도 허용 불가', s: '개선 후 최종 위험성이 허용 불가 — 감소대책을 더 하거나 까닭을 남김', c: 'up', items: [] }];
     rows.forEach(function(r){
+      if(stoppedR(r)) return;   // v21.68 사용중단된 물질 · 부서 평가는 정기평가 대상에서 뺌
       var d = r.data || {}, f = finOf(r);
       (d.measLog || []).filter(function(m){ return String(m.date || '').slice(0, 4) === y && (m.from[0] !== m.to[0] || m.from[1] !== m.to[1]); }).slice(-1).forEach(function(m){ S[0].items.push({ r: r, label: lab(r), why: m.period + ' · ' + m.text, sc: '현재 ' + m.from[0] + ' → ' + m.to[0] + ' · 개선 후 ' + m.from[1] + ' → ' + m.to[1] }); });
       if(r.date && r.date <= yago) S[1].items.push({ r: r, label: lab(r), why: '평가일 ' + r.date, sc: f.r + ' ' + f.g.name });
@@ -22086,7 +22108,7 @@ var CRA = (function(){
       if(d.due && d.due < now && !d.done && (d.plan || []).length) S[3].items.push({ r: r, label: lab(r), why: (d.plan || []).slice(0, 2).join(' · ') + ' · 예정 ' + d.due });
       if(f.g.bad) S[4].items.push({ r: r, label: lab(r), why: '개선 후 ' + f.e + '×' + f.s + (d.ovWhy ? ' · 까닭: ' + d.ovWhy : ''), sc: f.r + ' ' + f.g.name });
     });
-    Object.keys(pm).forEach(function(n){ if(!rowsOf(n).length) S[2].items.push({ n: n, label: n, why: 'MSDS 목록에 있는데 평가가 없음 (' + ((pm[n].departments || []).join(', ') || '부서 없음') + ')', sc: '평가 전' }); });
+    Object.keys(pm).forEach(function(n){ if(!rowsOf(n).length && !stoppedN(n)) S[2].items.push({ n: n, label: n, why: 'MSDS 목록에 있는데 평가가 없음 (' + ((pm[n].departments || []).join(', ') || '부서 없음') + ')', sc: '평가 전' }); });
     S.forEach(function(sec){ sec.items.forEach(function(x){ x.k = sec.id + '|' + (x.r ? annKey(x.r) : x.n + '|'); }); });
     return S;
   }
@@ -22834,9 +22856,25 @@ var CRA = (function(){
       // 지난 신규사용 보고서에 적은 보관 장소 · 사용목적이 있으면 그대로
       var prev = records().filter(function(r){ return r.isNew && nd(r.newProduct) === nd(p.name) && nd(r.newDept) === nd(st.dept); }).pop();
       if(prev){ setVal('chem-loc-stop', prev.newLocation || ''); setVal('chem-pur-stop', prev.newPurpose || ''); }
+      /* v21.68 중단 보고서에 신규사용 칸도 채움: 신규사용일(대장 → 지난 신규사용 보고서) · 제품 · 부서 · 물질 · 업체 · 용량 · 장소 · 목적 · 작성자
+         (구분은 사용중단만 체크 — 대장에는 중단일만 반영) */
+      var info = null; try{ info = await post('ledger.info', { name: p.name }); }catch(_){}
+      var start = (info && info.success && info.start) || (prev && prev.newDate) || '';
+      setVal('chem-d-new', start); setVal('chem-prod-new', p.name); ensureOpt('chem-dept-new', st.dept);
+      chemState.new.mats = chemState.stop.mats.map(function(m){ return { name: m.name, cas: m.cas }; });
+      var sup0 = prev && prev.newSups ? String(prev.newSups).split(/,\s*(?![^()]*\))/).map(function(t){ var m = t.match(/^(.*)\(([^()]*)\)$/); return m ? { name: m[1].trim(), phone: m[2].trim() } : { name: t.trim(), phone: '' }; }).filter(function(x){ return x.name; }) : [];
+      chemState.new.sups = sup0.length ? sup0 : [{ name: (info && info.sup) || p.manufacturer || '', phone: '' }];
+      if(sup0.length) chemState.stop.sups = sup0.map(function(x){ return { name: x.name, phone: x.phone }; });
+      chemRenderMats('new'); chemRenderSups('new'); chemRenderSups('stop');
+      var vol = function(side, str){ String(str || '').split(/,\s*/).forEach(function(t){ var m = t.trim().match(/^(.*?)(ml|L|g|kg|기타)$/); if(!m) return;
+        var cb = document.querySelector('[data-vol-unit="' + m[2] + '"][data-vol-side="' + side + '"]'), nm = document.querySelector('[data-vol-num-unit="' + m[2] + '"][data-vol-num-side="' + side + '"]');
+        if(cb){ cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); } if(nm){ nm.disabled = false; nm.value = m[1]; } }); };
+      if(prev){ setVal('chem-loc-new', prev.newLocation || ''); setVal('chem-pur-new', prev.newPurpose || ''); setVal('chem-writer-new', prev.newWriter || ''); vol('new', prev.newVolume); vol('stop', prev.newVolume);
+        if(prev.newMsds){ var ny = $(prev.newMsds === '예' ? 'chem-msds-new-y' : 'chem-msds-new-n'); if(ny) ny.checked = true; } }
+      else if(p.pdfUrl){ var ny2 = $('chem-msds-new-y'); if(ny2) ny2.checked = true; }
       if(p.pdfUrl){ var y = $('chem-msds-stop-y'); if(y) y.checked = true; }
       setVal('chem-writer-stop', writer);
-      window.__chemSigOverride = { stop: sigData };
+      window.__chemSigOverride = { stop: sigData, new: (prev && prev.newSig) || '' };   // v21.68 신규사용 칸 서명은 지난 신규사용 보고서 것
       var n0 = records().length;
       await window.chemGenPDF();
       return records().length > n0;
