@@ -5619,7 +5619,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.64';
+  var SERVER_EXPECT = 'v21.65';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -9631,6 +9631,8 @@ function e1BuildPdfHTML(){
 }
 
 async function e1GenPDF(){
+  if (window._bme1Busy) { toast('제출 처리 중입니다. 잠시 기다려 주세요','warn'); return; }
+  window._bme1Busy = true; setTimeout(function(){ window._bme1Busy = false; }, 20000);
   toast('PDF 생성 중…','info');
   // ★ v15.42: PDF용 HTML은 e1BuildPdfHTML()로 분리 (미리보기와 재사용)
   const dept = document.getElementById('e1-dept').value;
@@ -9869,6 +9871,8 @@ function e2BuildPdfHTML(){
 }
 
 async function e2GenPDF(){
+  if (window._bme2Busy) { toast('제출 처리 중입니다. 잠시 기다려 주세요','warn'); return; }
+  window._bme2Busy = true; setTimeout(function(){ window._bme2Busy = false; }, 20000);
   toast('PDF 생성 중…','info');
   // ★ v15.42: PDF용 HTML은 e2BuildPdfHTML()로 분리
   const dept = document.getElementById('e2-dept').value;
@@ -13286,6 +13290,10 @@ function setSyncDot(s){const m={ok:'#4ade80',warn:'#fbbf24',err:'#ef4444',load:'
 
 /* ══ 교육이력 저장 (localStorage + GAS 이중 저장) ══ */
 function saveEduRecord(params){
+  // v21.65 같은 일지(종류 · 부서 · 날짜 · 이름)를 30초 안에 또 저장하면 건너뜀 (서버도 같은 줄은 넣지 않음)
+  try { var _sg = [params.type, params.dept, params.dateStart, params.dateEnd, params.names].join('|'), _now = Date.now();
+    if (window._bmLastEduSave && window._bmLastEduSave.sig === _sg && _now - window._bmLastEduSave.t < 30000) { toast('같은 교육일지를 방금 제출했습니다 — 한 번만 저장합니다', 'warn'); return; }
+    window._bmLastEduSave = { sig: _sg, t: _now }; } catch (_) {}
   // ── localStorage 즉시 저장 (GAS 없이도 동작)
   try{
     let stored = JSON.parse(localStorage.getItem('bm_edu_records')||'[]');
