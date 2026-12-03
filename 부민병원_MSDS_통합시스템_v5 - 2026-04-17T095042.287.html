@@ -5727,7 +5727,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.82';
+  var SERVER_EXPECT = 'v21.83';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -9088,14 +9088,16 @@ function loadChems(){
           if (n) nameCounts[n] = (nameCounts[n] || 0) + 1;
         });
         // ★ v17.3: isRowLevel 감지 강화 — components가 빈 배열이어도 row 안에 성분 정보가 있으면 row-level로 간주
-        const isRowLevelDetected = Object.values(nameCounts).some(c => c > 1) ||
+        // v21.83 서버가 이미 제품별로 묶어 보낸 자료(모두 components 배열)는 이름이 겹쳐도 행 단위가 아님
+        const _allGrouped = rawData.length > 0 && rawData.every(r => !r || Array.isArray(r.components));
+        const isRowLevelDetected = !_allGrouped && (Object.values(nameCounts).some(c => c > 1) ||
                            rawData.some(r => {
                              if (!r) return false;
                              const hasNoComp = !Array.isArray(r.components) || r.components.length === 0;
                              const hasCompField = r.compName || r.casNumber || r.casNum || r.compname ||
                                                   r['성분명'] || r['CAS NO.'] || r.componentName || r.substance;
                              return hasNoComp && hasCompField;
-                           });
+                           }));
         isRowLevel = isRowLevelDetected;
 
         // ★★★ v17.1: Google Sheets 자동 날짜 변환 복원 헬퍼 ★★★
@@ -9214,6 +9216,17 @@ function loadChems(){
         normalizedData = res.data;
       }
 
+      // v21.83 같은 이름 물질(제조사 다름)은 둘 다 보이도록 두 번째부터 '이름 · 제조사'로 표시 (시트 이름을 다르게 고치면 사라짐)
+      try{
+        const _seen = {}, _dups = [];
+        (normalizedData || []).forEach(it => {
+          if(!it || !it.name) return;
+          if(_seen[it.name]){ const nn = it.name + ' · ' + (String(it.manufacturer || '').trim() || ('#' + (_seen[it.name] + 1))); _seen[it.name]++; if(_dups.indexOf(it.name) < 0) _dups.push(it.name); it.sheetName = it.name; it.name = nn; }
+          else _seen[it.name] = 1;
+        });
+        window.__bmDupChems = _dups;
+        if(_dups.length) setTimeout(() => { try{ toast('MSDS 목록 시트에 같은 이름 물질이 있습니다 (' + _dups.join(', ') + ') — 제조사를 붙여 따로 표시합니다. 시트에서 이름을 다르게 고쳐 주세요', 'info'); }catch(_){} }, 1800);
+      }catch(_){}
       CHEMS.length=0;
       // ★★★ v17.5 FIX (핵심): 내장 CHEMS 데이터를 백업하여 GAS 데이터에서 누락된 필드를 보충
       //                      구글시트에 components/응급처치/픽토그램이 비어있거나 일부 컬럼만 있으면
