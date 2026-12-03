@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.79 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.80 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -5757,6 +5757,12 @@ function guidePpe_(sec8, p280, pAll) {
   return out;
 }
 
+function guideCond_(c) {   // v21.80 관리자가 고른 착용 조건 (부위별 짧은 글자)
+  const out = {};
+  ['resp', 'eye', 'hand', 'body'].forEach(k => { const v = guideStr_(c[k], 30).replace(/[()]/g, '').trim(); if (v) out[k] = v; });
+  return out;
+}
+
 function guideNormalize_(d) {
   d = d || {};
   const p = d.p || {};
@@ -5785,7 +5791,7 @@ function guideNormalize_(d) {
   const auto = guidePpe_(s8, out.p280, pp.prevent);
   out.ppe = d.ppe && typeof d.ppe === 'object' && d.ppeManual
     ? { resp: ['gas', 'dust'].indexOf(d.ppe.resp) >= 0 ? d.ppe.resp : '', eye: !!d.ppe.eye, hand: !!d.ppe.hand, body: !!d.ppe.body, check: [],
-        cond: (d.ppe.cond && typeof d.ppe.cond === 'object') ? d.ppe.cond : auto.cond, ambig: auto.ambig }   // v21.73 관리자가 고른 보호구 · 착용 조건
+        cond: (d.ppe.cond && typeof d.ppe.cond === 'object') ? guideCond_(d.ppe.cond) : auto.cond, ambig: (d.ppe.cond && typeof d.ppe.cond === 'object') ? [] : auto.ambig }   // v21.73 관리자가 고른 보호구 · 착용 조건 · v21.80 관리자가 조건을 고르면 애매 표시 없음
     : auto;
   out.ppeManual = !!d.ppeManual;
   out.pdfId = String(d.pdfId || '').replace(/[^-\w]/g, '').slice(0, 80);
@@ -5922,7 +5928,7 @@ function guideOp_(req, s) {
     case 'guide.auto': return guideAuto_(req);
     case 'guide.lite': {   // v21.78 로그인 없이: 모든 물질의 보호구(착용 조건) · 응급처치만 가볍게 → MSDS 화면이 그림문자와 같이 바로 그림
       const out = {};
-      guideRows_().forEach(o => { try { const g = guideNormalize_(o.data); out[o.name] = { ppe: g.ppe, aid: g.aid }; } catch (_) {} });
+      guideRows_().forEach(o => { try { const g = guideNormalize_(o.data); out[o.name] = { ppe: g.ppe, aid: g.aid, ok: o.ok, signal: g.signal, pictos: g.pictos.map(x => ({ code: x.code })) }; } catch (_) {} });   // v21.80 관리자 확인한 그림문자 · 신호어도
       return { success: true, data: out, at: nowKst_() };
     }
     case 'guide.get': {   // 로그인 없이
