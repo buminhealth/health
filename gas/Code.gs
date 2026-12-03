@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.68 (2026-12-02)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.78 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -196,10 +196,10 @@ function doPost(e) {
       case 'pdf.big':  result = requireAdmin_(s) || pdfBig_(req); break;
       case 'ra.meta': case 'ra.analyze': case 'ra.submit': case 'ra.mine': case 'ra.photo': case 'ra.list': case 'ra.update': case 'ra.delete':
                         result = raOp_(req, s); break;
-      case 'guide.get': case 'guide.auto': case 'guide.extract': case 'guide.save': case 'guide.delete':
+      case 'guide.get': case 'guide.lite': case 'guide.auto': case 'guide.extract': case 'guide.save': case 'guide.delete':
                         result = guideOp_(req, s); break;
       case 'ledger.list': case 'ledger.start': case 'ledger.import': case 'ledger.approve': case 'ledger.reject': case 'ledger.skip':
-      case 'ledger.add': case 'ledger.edit': case 'ledger.delete': case 'ledger.mine': case 'ledger.readFile': case 'ledger.info':
+      case 'ledger.add': case 'ledger.edit': case 'ledger.delete': case 'ledger.mine': case 'ledger.readFile': case 'ledger.info': case 'ledger.editReport': case 'ledger.report':
                         result = clLedgerOp_(req, s); break;
       case 'help.ask': case 'help.meta': case 'help.lawRefresh': case 'help.faqList': case 'help.faqSave': case 'kosha.status': case 'kosha.setKey': case 'kosha.saveApis': case 'kosha.test':
                         result = helpOp_(req, s); break;
@@ -793,6 +793,7 @@ function mergeDeptWrite_(path, cur, incoming, s) {
       if (!r || !sameDept_(r.dept, s.dept)) return;
       const k = recordKey_(r);
       if (index[k] !== undefined) {
+        if (curList[index[k]] && curList[index[k]].adminEdited) return;   // v21.70 관리자가 고친 보고서는 부서의 예전 사본으로 덮어쓰지 않음
         if (sameDept_(curList[index[k]].dept, s.dept)) curList[index[k]] = keepAdminFields_(r, curList[index[k]]);
       } else {
         if (r.recordId && gone.has(r.recordId)) return;                                  // 관리자가 지운 기록
@@ -999,6 +1000,7 @@ function getChemicals() {
         lastChem.components.push({ compName, casNumber, amount,
           workEnv: get(row, 'workEnv', '작업환경측정', '작업환경'),
           healthCheck: get(row, 'healthCheck', '건강검진', '특수건강검진'),
+          targetManage: getBool(row, 'targetManage', '관리대상', '관리대상물질'), specialManage: getBool(row, 'specialManage', '특별관리', '특별관리물질'),   // v21.75 성분 줄마다
           memo: get(row, '메모1', '비고', 'memo'), memo2: get(row, '메모2', 'memo2') });
       }
       return;
@@ -1032,6 +1034,7 @@ function getChemicals() {
                        return { url: fixUrl(pts[0] ? pts[0].trim() : ''), label: pts[1] ? pts[1].trim() : '' };
                      }).filter(ic => ic.url) : [],
       components:    compName ? [{ compName, casNumber, amount, workEnv: firstWorkEnv, healthCheck: firstHealthCheck,
+                                       targetManage: getBool(row, 'targetManage', '관리대상', '관리대상물질'), specialManage: getBool(row, 'specialManage', '특별관리', '특별관리물질'),
                                        memo: get(row, '메모1', '비고', 'memo'), memo2: get(row, '메모2', 'memo2') }] : [],
     };
     if (chemObj.name) { chems.push(chemObj); lastChem = chemObj; }
@@ -3351,6 +3354,8 @@ const AI_PROMPT = [
   '{"product":{"name":"제품명","manufacturer":"제조사 또는 공급자","usage":"권고 용도","signalWord":"신호어(위험/경고)",',
   '"pictograms":["MSDS 2번(유해성 · 위험성)의 그림문자를 아래 GHS 코드로만: GHS01 폭발성(터지는 폭탄), GHS02 인화성(불꽃), GHS03 산화성(원 위의 불꽃), GHS04 고압가스(가스 실린더), GHS05 부식성(손 · 금속이 녹음), GHS06 급성독성(해골), GHS07 경고(느낌표), GHS08 건강유해성(사람 가슴 별), GHS09 수생환경유해성(죽은 나무 · 물고기). 문서에 있는 그림만, 예: [\\"GHS02\\",\\"GHS07\\"]"],',
   '"emergency":{"eye":"4번 눈에 들어갔을 때","skin":"피부에 접촉했을 때","inhalation":"흡입했을 때","ingestion":"먹었을 때"},',
+  '"sec8":{"resp":"8번 개인보호구 - 호흡기 보호 문구 원문 그대로 (착용 조건 문장까지 빼지 말 것)","eye":"눈 보호 원문","hand":"손 보호 원문","body":"신체 보호 원문"},',
+  '"p280":"2번 예방조치 문구 중 보호장갑 · 보호의 · 보안경을 착용하라는 문구 원문(없으면 빈 문자열)",',
   '"ra":{"hcodes":"2번 유해 · 위험 문구의 H코드 전체를 쉼표로(예: H225,H319,H350)","state":"9번 물리적 상태: liquid(액체) · solid(고체) · gas(기체) 중 하나",',
   '"bp":"9번 끓는점 ℃ 숫자만(범위면 낮은 값, 분해 · 해당없음이면 빈칸)","dust":"고체일 때만 비산성: 1(덩어리 · 부스러지지 않음) 2(결정 · 입자, 먼지 조금) 3(고운 가루, 먼지 많음)"}},',
   '"components":[{"name":"구성성분명","cas":"CAS 번호","amount":"함유량(%)",',
@@ -3464,6 +3469,8 @@ function aiJudge_(data) {
   const names = rows.map(r => r.product);
   const pname = String(p.name || '').trim();
   return {
+    ppe: (function(){ const s8 = p.sec8 || {}; try { return guidePpe_({ resp: guideStr_(s8.resp, 300), eye: guideStr_(s8.eye, 300), hand: guideStr_(s8.hand, 300), body: guideStr_(s8.body, 300) }, guideStr_(p.p280, 300), []); } catch (_) { return null; } })(),   // v21.73 8번 개인보호구 · 착용 조건
+    sec8: p.sec8 || {},
     product: { name: pname, manufacturer: String(p.manufacturer || '').trim(), usage: String(p.usage || '').trim(), signalWord: String(p.signalWord || '').trim(),
                pictograms: ghsNormalize_(p.pictograms).names, pictoUnknown: ghsNormalize_(p.pictograms).unknown,
                emergency: p.emergency || {}, ra: chemraProdNorm_(p.ra) },
@@ -3796,7 +3803,7 @@ function chemraPut_(o, oldName) {
                  due: String(o.due || '').slice(0, 10), done: String(o.done || '').slice(0, 10), owner: String(o.owner || '').slice(0, 40),
                  qty: n4(o.qty) || 1, temp: chemraNum_(o.temp) || '25', amt: String(o.amt || '').slice(0, 30), usage: String(o.usage || '').slice(0, 200), scores: o.scores || [],
                  qtySrc: String(o.qtySrc || '').slice(0, 120), qtyManual: !!o.qtyManual, deptManual: !!o.deptManual, aiGuess: !!o.aiGuess, ovWhy: String(o.ovWhy || '').slice(0, 300),
-                 key: chemraKey_(o.key), deptAll: o.deptAll !== false && !o.deptManual,
+                 key: chemraKey_(o.key), deptAll: o.deptAll !== false && !o.deptManual, ppe8: String(o.ppe8 || '').slice(0, 300),   // v21.73 MSDS 8번 개인보호구(착용 조건)
                  measLog: (Array.isArray(o.measLog) ? o.measLog : []).slice(-12).map(x => { x = x || {}; const pr = a => [n16(Array.isArray(a) ? a[0] : 0), n16(Array.isArray(a) ? a[1] : 0)];
                    return { period: String(x.period || '').slice(0, 40), date: String(x.date || '').slice(0, 10), from: pr(x.from), to: pr(x.to), text: String(x.text || '').slice(0, 300) }; }) };
   const json = JSON.stringify(data);
@@ -5680,7 +5687,41 @@ function ghsCode_(v) {
 const guideStr_ = (v, n) => String(v == null ? '' : v).replace(/\b[HP]\d{3}(\s*\+\s*[HP]\d{3})*\s*[:：]?\s*/g, '').replace(/\s+/g, ' ').trim().slice(0, n || 300);
 const guideList_ = (a, max, n) => (Array.isArray(a) ? a : String(a || '').split('\n')).map(x => guideStr_(x, n)).filter(Boolean).slice(0, max || 20);
 
-// 8번 단어로 보호구 고르기 → 없으면 P280 (확인 필요)
+/* v21.73 MSDS 8번 개인보호구 문구의 착용 조건 읽기 — 관리요령 · AI MSDS 검토 · 위험성평가 · MSDS 화면 공통 규칙
+   ''      = 항상 착용 (조건 없음 · '취급 시' · '작업 시' · 예방조치문구 P280)
+   '노출시' = '직접적인 (접촉 또는) 노출 (또는 노출 가능성)이 있는 경우' · '노출되거나 노출이 우려되면' · '노출될 수 있는 경우'
+   '필요시' = '필요 시 · 필요한 경우 · 필요하다면' · '노출평가 결과에 따라(토대로)'
+   애매(ambig)는 기본값을 넣고 따로 알려 줌 → 보건관리자가 규칙을 정함 (관리자설정 '보호구조건규칙')
+   · '노출되는 물질의 특성에 맞는 …' 처럼 '노출되는'이 물질을 꾸미는 말이면 조건 아님(항상) — 애매로 알림 */
+// v21.74 보건관리자 결정(2026-12-03): ① '노출되는 물질의 …' = 조건 아님 ② 환기 불충분 = (환기불충분) ③ 사용빈도 · 노출이 심한 경우 = (사용빈도·노출이 심한 경우)
+//        ④ 긴급 상황용 송기마스크가 함께 적힌 문구 = 기본 문구대로 ⑤ 8번 칸에 보호구 이름 없음 = (확인필요)  → decided: 애매로 알리지 않음
+const PPE_COND_AMBIG = [
+  { re: /환기가?\s*(불충분|불량|잘\s*(되지|안)\s*|부족)/, pick: '환기불충분', why: '환기가 불충분한 경우', decided: true },
+  { re: /사용\s*빈도가?\s*높|노출이?\s*심한|고농도|농도가?\s*높|노출\s*기준을?\s*초과|허용\s*농도/, pick: '사용빈도·노출이 심한 경우', why: '사용빈도가 높거나 노출이 심한 경우', decided: true },
+  { re: /긴급한?\s*위험|미지\s*농도|산소\s*결핍|밀폐\s*공간|화재\s*시/, pick: '', why: '비상 · 긴급 상황에만 쓰는 보호구(송기마스크 등)가 함께 적힘', decided: true },
+  { re: /노출되는\s*(기체|액체|물질|화학)/, pick: '', why: "'노출되는 물질의 특성에 맞는' — 조건인지 물질 설명인지", decided: true }
+];
+function ppeCondRules_() {
+  try { const t = String((getAdminCfg().data || {})['보호구조건규칙'] || '').trim(); return t ? JSON.parse(t) : []; } catch (_) { return []; }
+}
+function ppeCond_(text, rules) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return { cond: '', ambig: '' };
+  for (const r of (rules || [])) {   // 보건관리자가 정한 규칙이 먼저 ({ "has": "문구 일부", "cond": "노출시|필요시|" })
+    if (r && r.has && t.indexOf(String(r.has)) >= 0) return { cond: String(r.cond || '').replace(/[()]/g, '').trim().slice(0, 20), ambig: '', rule: r.has };
+  }
+  const exp = /직접적인\s*(접촉|노출)|노출\s*(또는|및|이나)\s*(노출\s*)?(가능성|우려)|노출(될|되는|된|되거나|이)?\s*(가능성|우려|경우|시\b|시에|때)|노출되면|노출될\s*수|접촉\s*(또는|및)\s*노출/.test(t.replace(/노출되는\s*(기체|액체|물질|화학)[^,.]*/g, '').replace(/노출\s*평가/g, ''));
+  const need = /필요\s*(시|한\s*경우|할\s*경우|하면|하다면|할\s*수|에\s*따라)|필요할\s*경우|노출\s*평가|평가\s*결과/.test(t);
+  const amb = PPE_COND_AMBIG.filter(a => a.re.test(t));
+  let cond = exp ? '노출시' : need ? '필요시' : '';
+  let ambig = '';
+  if (exp && need) ambig = '노출 조건과 필요 조건이 함께 적힘';
+  else if (amb.length && !exp && !need) { cond = amb[0].pick; ambig = amb[0].decided ? '' : amb[0].why; }
+  else { const und = amb.filter(a => !a.decided); if (und.length) ambig = und.map(a => a.why).join(' · '); }
+  return { cond: cond, ambig: ambig };
+}
+
+// 8번 단어로 보호구 고르기 → 없으면 P280 (확인 필요) · v21.73 착용 조건(cond) · 애매한 문구(ambig)
 function guidePpe_(sec8, p280, pAll) {
   sec8 = sec8 || {};
   const none = t => !t || /해당\s*없|필요\s*(하지\s*)?않|자료\s*없|^-$/.test(t);
@@ -5692,14 +5733,27 @@ function guidePpe_(sec8, p280, pAll) {
     else if (/방진|분진|입자|미스트|흄|먼지/.test(r)) out.resp = 'dust';
     else { out.resp = 'gas'; out.check.push('호흡기: 8번 문구가 분명하지 않아 방독마스크로 넣음'); }
   } else if (/호흡\s*보호구/.test(p)) { out.resp = 'gas'; out.check.push('호흡기: 8번에 없어 2번 예방조치 문구로 넣음'); }
-  const part = (k, re, label) => {
+  out.noName = [];
+  const part = (k, re, label, re8) => {
     const t = String(sec8[k] || '');
-    if (!none(t)) { out[k] = true; return; }
-    if (re.test(p)) { out[k] = true; out.check.push(label + ': 8번에 없어 P280으로 넣음'); }
+    if (!none(t) && re8.test(t)) { out[k] = true; return; }
+    if (!none(t)) out.noName.push({ part: label, text: t.slice(0, 200) });   // v21.73 8번 칸에 보호구 이름이 없음 (예: 세안설비만 · 다른 칸 내용)
+    if (re.test(p)) { out[k] = true; out.check.push(label + ': 8번에 ' + (none(t) ? '없어' : '보호구 이름이 없어') + ' P280으로 넣음'); }
   };
-  part('eye', /보안경|안면|눈\s*보호/, '눈');
-  part('hand', /장갑/, '손');
-  part('body', /보호의|보호복|앞치마|작업복/, '신체');
+  part('eye', /보안경|안면|눈\s*보호/, '눈', /보안경|고글|안면|눈\s*보호|안경|보안면|goggle/i);
+  part('hand', /장갑/, '손', /장갑|글러브|glove/i);
+  part('body', /보호의|보호복|앞치마|작업복/, '신체', /보호의|보호복|앞치마|작업복|커버\s*올|보호\s*커버|신체\s*보호/);
+  // v21.73 착용 조건: 8번 문구에서 읽은 것만 (P280으로 넣은 것은 항상)
+  const rules = ppeCondRules_(), lab = { resp: '호흡기', eye: '눈', hand: '손', body: '신체' };
+  out.cond = { resp: '', eye: '', hand: '', body: '' }; out.ambig = [];
+  ['resp', 'eye', 'hand', 'body'].forEach(k => {
+    const t = String(sec8[k] || '');
+    if (out.noName.some(x => x.part === lab[k])) { if (out[k]) out.cond[k] = '확인필요'; return; }   // v21.74 ⑤ 8번 칸에 보호구 이름 없음 → (확인필요)
+    if (!out[k] || none(t)) return;   // P280으로 넣은 것은 항상
+    const c = ppeCond_(t, rules);
+    out.cond[k] = c.cond;
+    if (c.ambig) out.ambig.push({ part: lab[k], text: t.slice(0, 200), picked: c.cond || '항상', why: c.ambig });
+  });
   return out;
 }
 
@@ -5728,9 +5782,11 @@ function guideNormalize_(d) {
     comps: (Array.isArray(d.comps) ? d.comps : []).map(c => ({ name: guideStr_(c.name, 60), cas: guideStr_(c.cas, 30), amount: guideStr_(c.amount, 20) })).filter(c => c.name).slice(0, 8),
     warnings: guideList_(d.warnings, 6, 200)
   };
+  const auto = guidePpe_(s8, out.p280, pp.prevent);
   out.ppe = d.ppe && typeof d.ppe === 'object' && d.ppeManual
-    ? { resp: ['gas', 'dust'].indexOf(d.ppe.resp) >= 0 ? d.ppe.resp : '', eye: !!d.ppe.eye, hand: !!d.ppe.hand, body: !!d.ppe.body, check: [] }
-    : guidePpe_(s8, out.p280, pp.prevent);
+    ? { resp: ['gas', 'dust'].indexOf(d.ppe.resp) >= 0 ? d.ppe.resp : '', eye: !!d.ppe.eye, hand: !!d.ppe.hand, body: !!d.ppe.body, check: [],
+        cond: (d.ppe.cond && typeof d.ppe.cond === 'object') ? d.ppe.cond : auto.cond, ambig: auto.ambig }   // v21.73 관리자가 고른 보호구 · 착용 조건
+    : auto;
   out.ppeManual = !!d.ppeManual;
   out.pdfId = String(d.pdfId || '').replace(/[^-\w]/g, '').slice(0, 80);
   return out;
@@ -5828,10 +5884,15 @@ function guideOp_(req, s) {
   const isAdmin = !!s && s.role === 'admin';
   switch (req.op) {
     case 'guide.auto': return guideAuto_(req);
+    case 'guide.lite': {   // v21.78 로그인 없이: 모든 물질의 보호구(착용 조건) · 응급처치만 가볍게 → MSDS 화면이 그림문자와 같이 바로 그림
+      const out = {};
+      guideRows_().forEach(o => { try { const g = guideNormalize_(o.data); out[o.name] = { ppe: g.ppe, aid: g.aid }; } catch (_) {} });
+      return { success: true, data: out, at: nowKst_() };
+    }
     case 'guide.get': {   // 로그인 없이
       const want = Array.isArray(req.names) ? new Set(req.names.map(String)) : null;
       const out = {};
-      guideRows_().forEach(o => { if (!want || want.has(o.name)) out[o.name] = Object.assign({ ok: o.ok, at: o.at, src: o.src }, o.data); });   // v21.18 자동으로 읽은 것도 바로 출력
+      guideRows_().forEach(o => { if (!want || want.has(o.name)) out[o.name] = Object.assign({ ok: o.ok, at: o.at, src: o.src }, o.data, { ppe: guideNormalize_(o.data).ppe }); });   // v21.18 자동으로 읽은 것도 바로 출력 · v21.73 착용 조건은 지금 규칙으로
       return { success: true, data: out, ghs: GHS_NAMES };
     }
   }
@@ -5979,6 +6040,42 @@ function clLedgerPlan_(r, rows) {
   });
 }
 
+/* v21.70 반영 대기(승인 전) 보고서를 대장 표에서 바로 고침 → 보고서 기록(records/chem_records.json)에 저장
+   · 보고서 보기 · PDF · 출력물은 기록으로 다시 그리므로 고친 값으로 나옴 · 승인 때 고친 값으로 대장에 반영
+   · side stop: 부서 · 물질명 · 사용중단일 · 신규사용일(대장 신규사용일과 다르면 승인 때 대장 줄도 고침) / side new: 부서 · 물질명 · 신규사용일
+   · adminEdited: 부서 PC에 남은 예전 사본이 다시 올라와도 덮어쓰지 않음 · editLog에 누가 · 언제 · 무엇을 */
+function clLedgerEditReport_(req, by) {
+  const path = 'records/chem_records.json';
+  const side = req.side === 'new' ? 'new' : 'stop';
+  if (clLedgerDecisions_()[req.recordId]) return { success: false, error: '이미 처리한 보고서는 고칠 수 없습니다 — 대장 줄을 고치세요' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return { success: false, error: '서버가 바쁩니다' };
+  try {
+    const f = getFile_(path);
+    if (!f) return { success: false, error: '보고서 기록 파일이 없습니다' };
+    const data = JSON.parse(f.getBlob().getDataAsString('UTF-8') || '[]'), list = recordList_(data, RECORD_FILES[path]);
+    const r = list.find(x => x && x.recordId === req.recordId);
+    if (!r) return { success: false, error: '보고서를 찾지 못했습니다' };
+    const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n || 120);
+    const P = side === 'new' ? 'new' : 'stop';
+    const before = { dept: r[P + 'Dept'] || r.dept || '', name: r[P + 'Product'] || r.product || '', date: r[P + 'Date'] || '', start: r.newDate || '' };
+    const next = { dept: req.dept != null ? t(req.dept, 40) : before.dept, name: req.name != null ? t(req.name) : before.name,
+                   date: req.date != null ? clLedgerDate_(req.date) : before.date, start: side === 'stop' && req.start != null ? clLedgerDate_(req.start) : before.start };
+    if (!next.dept || !next.name) return { success: false, error: '부서와 물질명을 적어 주세요' };
+    const label = { dept: '부서', name: '물질명', date: side === 'new' ? '신규사용일' : '사용중단일', start: '신규사용일' };
+    const keys = side === 'stop' ? ['dept', 'name', 'date', 'start'] : ['dept', 'name', 'date'];
+    const diff = keys.filter(k => (before[k] || '') !== (next[k] || '')).map(k => label[k] + ' ' + (before[k] || '—') + ' → ' + (next[k] || '—'));
+    if (!diff.length) return { success: true, same: true };
+    r[P + 'Dept'] = next.dept; r[P + 'Product'] = next.name; r[P + 'Date'] = next.date;
+    if (side === 'stop') { r.newDate = next.start; r.newDateSet = true; if (!r.newProduct) r.newProduct = next.name; r.newDept = next.dept; }
+    if (!(r.isNew && r.isStop) || side === 'new') { r.dept = next.dept; r.product = next.name; r.date = next.date; }
+    r.adminEdited = true;
+    r.editLog = (Array.isArray(r.editLog) ? r.editLog : []).concat([{ at: nowKst_(), by: by, what: diff.join(' · ') }]).slice(-30);
+    writeFile_(path, Utilities.newBlob(JSON.stringify(recordShape_(data, list, RECORD_FILES[path]))).getBytes(), 'application/json', '');
+    return { success: true, diff: diff };
+  } finally { lock.releaseLock(); }
+}
+
 function clLedgerDecisions_() {
   const out = {};
   clLedgerRead_(LEDGER_DEC_SHEET, LEDGER_DEC_HEADER).forEach(o => { if (o['보고서ID']) out[o['보고서ID']] = o; });
@@ -5992,7 +6089,7 @@ function clLedgerPending_(rows, dec) {
   return clLedgerReports_().filter(r => !dec[r.recordId] && String(r.submitted || '') >= from)
     .sort((a, b) => String(a.submitted).localeCompare(String(b.submitted)))
     .map(r => ({ recordId: r.recordId, docNo: r.docNo || '', submitted: r.submitted || '', tag: r.tag || '', writer: r.name || r.newWriter || r.stopWriter || '',
-                 sides: clLedgerPlan_(r, rows) }));
+                 sides: clLedgerPlan_(r, rows).map(x => x.side === 'stop' && r.newDateSet ? Object.assign(x, { start: r.newDate || '', startSet: true }) : x), edited: !!r.adminEdited }));   // v21.70
 }
 
 function clLedgerApprove_(req, by) {
@@ -6027,7 +6124,10 @@ function clLedgerApprove_(req, by) {
       if (act === 'stop' && o) {
         const d = x.date || todayKst_();
         clLedgerHist_(o, '사용중단일 기록', '사용중단일 ' + (o.stop || '—') + ' → ' + d, ref, by);
-        o.stop = d; clLedgerWrite_(sh, o); done.push(x.name + ' 중단일 ' + d);
+        o.stop = d;
+        const ns = r.newDateSet ? clLedgerDate_(r.newDate) : '';   // v21.70 관리자가 보고서에서 고친 신규사용일
+        if (ns && ns !== o.start) { clLedgerHist_(o, '신규사용일 고침', '신규사용일 ' + (o.start || '—') + ' → ' + ns + ' (보고서에서 고침)', ref, by); o.start = ns; }
+        clLedgerWrite_(sh, o); done.push(x.name + ' 중단일 ' + d);
       } else if (act === 'update' && o) {
         const fill = !o.sup && x.sup;
         clLedgerHist_(o, fill ? '같은 제품 · 업체 채움' : '신규사용일 갱신', (fill ? '업체 ' + x.sup + ' · ' : '') + '신규사용일 ' + (o.start || '—') + ' → ' + (x.date || o.start), ref, by);
@@ -6042,7 +6142,7 @@ function clLedgerApprove_(req, by) {
         n.hist[n.hist.length - 1].detail += ' · 이전 줄 ' + o.id; clLedgerWrite_(sh, n);
         done.push(x.name + ' 업체 변경');
       } else if (act === 'addStopped') {
-        addRow(x, '', x.date || todayKst_(), '대장에 없던 물질 · 중단으로 추가'); done.push(x.name + ' 중단(새 줄)');
+        addRow(x, r.newDateSet ? clLedgerDate_(r.newDate) : '', x.date || todayKst_(), '대장에 없던 물질 · 중단으로 추가'); done.push(x.name + ' 중단(새 줄)');
       } else {
         addRow(x, x.date, '', mode === 'different' ? '다른 물질로 추가' : '새 물질 추가'); done.push(x.name + ' 추가');
       }
@@ -6243,6 +6343,8 @@ function clLedgerOp_(req, s) {
         req.op === 'ledger.reject' ? '반려' : '제외', nowKst_().replace('T', ' '), by, reason, '대장 변경 없음'].map(safeCell_));
       return { success: true };
     }
+    case 'ledger.editReport': return clLedgerEditReport_(req, by);   // v21.70 반영 대기 보고서를 표에서 바로 고침
+    case 'ledger.report': { const r = clLedgerReports_().find(x => x.recordId === req.recordId); return r ? { success: true, data: r } : { success: false, error: '보고서를 찾지 못했습니다' }; }   // v21.70 보고서 보기용 최신 기록
     case 'ledger.add': case 'ledger.edit': case 'ledger.delete': {
       const sh = clLedgerSheet_(LEDGER_SHEET, LEDGER_HEADER);
       const rows = clLedgerRows_();
