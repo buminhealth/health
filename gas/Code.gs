@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.80 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.82 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -963,6 +963,7 @@ function getEmployeeDepts_() {
 // MSDS 화학물질 목록 조회 (공개 — 개인정보 없음)
 // ════════════════════════════════════════════════════════════════
 function getChemicals() {
+  try { guideSync_(); } catch (e) { console.warn('guideSync', e); }   // v21.81 관리요령 시트에서 고친 그림문자 · 신호어 · 응급처치를 MSDS 목록에 먼저 반영
   const sheet = SS.getSheetByName('chemicals') || SS.getSheetByName('Chemicals') || SS.getSheetByName('화학물질')
              || SS.getSheetByName('MSDS목록') || SS.getSheetByName('MSDS');
   if (!sheet) return { success: false, error: 'chemicals 시트가 없습니다' };
@@ -5640,11 +5641,11 @@ function raOp_(req, s) {
 //  · AI에는 MSDS 문서만 보냄 (개인정보 없음)
 // ════════════════════════════════════════════════════════════════
 const GUIDE_SHEET = '관리요령';
-const GUIDE_HEADER = ['물질명', '신호어', '확인', '수정일시', '출처', '데이터(JSON)'];
+const GUIDE_HEADER = ['물질명', '신호어', '확인', '수정일시', '출처', '데이터(JSON)', '그림문자', '보호구', '응급-눈', '응급-피부', '응급-흡입', '응급-섭취'];   // v21.81 G~L: 사람이 읽고 고치는 칸
 const GHS_NAMES = { GHS01: '폭발성', GHS02: '인화성', GHS03: '산화성', GHS04: '고압가스', GHS05: '부식성', GHS06: '급성독성', GHS07: '경고', GHS08: '건강 유해성', GHS09: '수생환경 유해성' };
 const GUIDE_PROMPT = [
   '너는 산업보건 전문가다. 첨부한 한국어 물질안전보건자료(MSDS) PDF에서 작업장 게시용 「화학물질 작업공정별 관리요령」에 쓸 항목만 JSON으로 뽑아라.',
-  '문서에 없는 값은 빈 문자열 · 빈 배열로 두고 추측하지 마라. 문장은 문서 표현을 그대로 쓰되 H · P 코드 번호는 빼라.',
+  '문서에 없는 값은 빈 문자열 · 빈 배열로 두고 추측하지 마라. 문장은 문서 표현을 그대로 쓰되 H · P 코드 번호는 빼라. 문장 끝의 괄호(예: (적어도 15~20분간) · (15분 이상))는 그 문장의 끝이므로 앞 문장에 붙여 한 줄(한 항목)로 쓰고, 괄호 다음부터 새 문장으로 나눠라.',
   '{"name":"제품명","signal":"2번 신호어(위험 또는 경고)",',
   '"pictos":[{"code":"GHS01~GHS09 중 하나","desc":"그 그림문자에 해당하는 2번 유해성 분류와 구분 (짧게, 예: 인화성 액체 구분 2)"}],',
   '"h":["2번 유해·위험 문구 (문서 순서)"],',
@@ -5663,6 +5664,7 @@ const GUIDE_PROMPT = [
 function guideSheet_() {
   let sh = SS.getSheetByName(GUIDE_SHEET);
   if (!sh) { sh = SS.insertSheet(GUIDE_SHEET); sh.appendRow(GUIDE_HEADER); sh.setFrozenRows(1); }
+  else if (String(sh.getRange(1, 7, 1, 1).getValues()[0][0]).trim() !== GUIDE_HEADER[6]) sh.getRange(1, 1, 1, GUIDE_HEADER.length).setValues([GUIDE_HEADER]);   // v21.81 고치는 칸 제목
   return sh;
 }
 function guideRows_() {
@@ -5671,7 +5673,7 @@ function guideRows_() {
   return sh.getRange(2, 1, sh.getLastRow() - 1, GUIDE_HEADER.length).getDisplayValues().map((r, i) => {
     let d = null;
     try { d = JSON.parse(r[5] || 'null'); } catch (_) {}
-    return { _row: i + 2, name: String(r[0]).trim(), ok: /^(Y|예|확인|O)$/i.test(String(r[2]).trim()), at: r[3], src: r[4], data: d };
+    return { _row: i + 2, name: String(r[0]).trim(), ok: /^(Y|예|확인|O)$/i.test(String(r[2]).trim()), at: r[3], src: r[4], data: d, sig: r[1], cols: r.slice(6, 12) };
   }).filter(o => o.name && o.data);
 }
 // 그림문자 이름 → GHS 번호 (AI가 이름으로 답하거나 시트 아이콘 이름에서 고를 때)
@@ -5685,7 +5687,9 @@ function ghsCode_(v) {
   return '';
 }
 const guideStr_ = (v, n) => String(v == null ? '' : v).replace(/\b[HP]\d{3}(\s*\+\s*[HP]\d{3})*\s*[:：]?\s*/g, '').replace(/\s+/g, ' ').trim().slice(0, n || 300);
-const guideList_ = (a, max, n) => (Array.isArray(a) ? a : String(a || '').split('\n')).map(x => guideStr_(x, n)).filter(Boolean).slice(0, max || 20);
+const guideList_ = (a, max, n) => (Array.isArray(a) ? a : String(a || '').split('\n')).map(x => guideStr_(x, n)).filter(Boolean)
+  .reduce((o, x) => { if (o.length && /^[(（][^()（）]{1,40}[)）][.,]?$/.test(x)) o[o.length - 1] += ' ' + x.replace(/[.,]$/, ''); else o.push(x); return o; }, [])   // v21.82 '(15분 이상)'처럼 괄호만 있는 줄은 앞 줄 끝에 붙임
+  .slice(0, max || 20);
 
 /* v21.73 MSDS 8번 개인보호구 문구의 착용 조건 읽기 — 관리요령 · AI MSDS 검토 · 위험성평가 · MSDS 화면 공통 규칙
    ''      = 항상 착용 (조건 없음 · '취급 시' · '작업 시' · 예방조치문구 P280)
@@ -5909,17 +5913,174 @@ function guideBatch_(req) {
   return { success: true, done: done, fail: fail, left: Math.max(0, todo.length - done.length - fail.length) };
 }
 
-function guidePut_(name, data, ok, src) {
+// v21.81 push: 관리자가 저장 → 바꾼 항목(그림문자 · 신호어 · 응급처치)만 MSDS 목록(chemicals) 시트에도 고침
+function guidePut_(name, data, ok, src, push) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('서버가 바쁩니다');
   try {
     const sh = guideSheet_();
-    const json = JSON.stringify(data);
-    if (json.length > 45000) throw new Error('내용이 너무 깁니다');
-    const row = [name, data.signal || '', ok ? 'Y' : '', nowKst_().replace('T', ' '), src || '', json].map(safeCell_);
     const cur = guideRows_().find(o => o.name === name);
-    if (cur) sh.getRange(cur._row, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+    const top = chemTop_();
+    let pushed = [];
+    if (push) pushed = guidePushMsds_(top, name, data, guideDiff_(cur && cur.data, data));
+    guideWrite_(sh, cur ? cur._row : 0, name, data, ok, src, '', top);
+    return pushed;
   } finally { lock.releaseLock(); }
+}
+
+/* ═══ v21.81 관리요령 ↔ 관리요령 시트 ↔ MSDS 목록(chemicals) 시트 양방향 연동 ═══
+   · 관리요령 시트 B(신호어) · G~L(그림문자 · 보호구 · 응급-눈/피부/흡입/섭취)는 사람이 읽고 고칠 수 있는 글자
+   · 저장할 때 두 시트의 값을 데이터(JSON)._sync에 기억 → 나중에 읽을 때 다르면 '사람이 시트에서 고쳤다'고 보고 그 값을 씀 (트리거 없이)
+   · 관리요령 시트에서 고친 그림문자 · 신호어 · 응급처치는 MSDS 목록 시트에도 · MSDS 목록 시트에서 고친 것은 관리요령에도
+   · 같은 항목을 두 시트에서 모두 고쳤으면 관리요령 시트를 따름
+   · MSDS 목록 시트는 바뀐 항목의 칸만 고침 (그림문자는 남아 있는 그림의 주소 · 이름 그대로, 응급처치는 바뀐 [항목] 줄만) */
+const GUIDE_AID_K = ['eye', 'skin', 'inhal', 'ingest'];
+function guidePpeText_(ppe) {
+  const q = ppe || {}, c = q.cond || {}, out = [], pf = k => c[k] ? '(' + c[k] + ') ' : '';
+  if (q.resp) out.push(pf('resp') + (q.resp === 'dust' ? '방진마스크' : '방독마스크'));
+  if (q.eye) out.push(pf('eye') + '보안경');
+  if (q.hand) out.push(pf('hand') + '보호장갑');
+  if (q.body) out.push(pf('body') + '보호의');
+  return out.join(', ');
+}
+function guidePpeParse_(t) {   // "(노출시) 방독마스크, 보안경, (필요시) 보호장갑"
+  const q = { resp: '', eye: false, hand: false, body: false, cond: {} };
+  String(t || '').split(/[,·\n]/).forEach(x => {
+    const m = x.trim().match(/^(?:[(（]([^)）]*)[)）])?\s*(.*)$/); if (!m || !m[2]) return;
+    const n = m[2].replace(/\s/g, ''), cd = String(m[1] || '').trim();
+    let k = '';
+    if (/방진/.test(n)) { q.resp = 'dust'; k = 'resp'; }
+    else if (/방독|마스크|호흡/.test(n)) { q.resp = 'gas'; k = 'resp'; }
+    else if (/보안경|고글|안경|안면/.test(n)) { q.eye = true; k = 'eye'; }
+    else if (/장갑/.test(n)) { q.hand = true; k = 'hand'; }
+    else if (/보호의|보호복|앞치마|가운|의복/.test(n)) { q.body = true; k = 'body'; }
+    if (k && cd) q.cond[k] = cd;
+  });
+  return q;
+}
+function guideCols_(d) {
+  const a = d.aid || {};
+  return { sig: d.signal || '', pic: (d.pictos || []).map(x => GHS_NAMES[x.code] || x.code).join(', '), ppe: guidePpeText_(d.ppe),
+           eye: a.eye || '', skin: a.skin || '', inhal: a.inhal || '', ingest: a.ingest || '' };
+}
+function emParse_(t) {   // "[피부,눈] … \n[흡입] … \n[먹었을때] …"
+  const out = {}, str = String(t || '');
+  const i0 = str.indexOf('['), rest = (i0 < 0 ? str : str.slice(0, i0)).trim();
+  if (rest) out._rest = rest;
+  const re = /\[([^\]]+)\]\s*([^\[]*)/g; let m;
+  while ((m = re.exec(str))) {
+    const tag = m[1].replace(/\s/g, ''), v = m[2].trim();
+    if (/피부/.test(tag) && /눈/.test(tag)) { out.skin = v; out.eye = v; }
+    else if (/눈/.test(tag)) out.eye = v;
+    else if (/피부/.test(tag)) out.skin = v;
+    else if (/흡입/.test(tag)) out.inhal = v;
+    else if (/먹|섭취|삼키|삼켰/.test(tag)) out.ingest = v;
+  }
+  return out;
+}
+function emText_(a) {
+  const L = a._rest ? [a._rest] : [];
+  if (a.eye && a.skin && a.eye === a.skin) L.push('[피부,눈] ' + a.eye);
+  else { if (a.skin) L.push('[피부] ' + a.skin); if (a.eye) L.push('[눈] ' + a.eye); }
+  if (a.inhal) L.push('[흡입] ' + a.inhal);
+  if (a.ingest) L.push('[먹었을때] ' + a.ingest);
+  return L.join('\n');
+}
+function iconPartCodes_(part) {   // "주소|이름" 한 개 → GHS 번호들 (그림 주소의 표준 그림 → 주소의 GHS0n → 이름)
+  const pts = String(part || '').split('|'), u = (pts[0] || '').trim(), l = (pts[1] || '').trim();
+  const g = GHS_STD.find(x => x.id && u.indexOf(x.id) >= 0); if (g) return [g.code];
+  const m = u.match(/GHS0?([1-9])/i); if (m) return ['GHS0' + m[1]];
+  const out = []; l.split(/[&+\/]/).forEach(x => { const c = ghsCode_(x); if (c && out.indexOf(c) < 0) out.push(c); });
+  return out;
+}
+function iconCodesAll_(str) {
+  const out = []; String(str || '').split(',').forEach(p => iconPartCodes_(p).forEach(c => { if (out.indexOf(c) < 0) out.push(c); }));
+  return out;
+}
+function iconMerge_(str, codes) {   // 남아 있는 그림은 시트의 주소 · 이름 그대로, 새 그림만 표준 그림으로 추가
+  const parts = String(str || '').split(',').map(x => x.trim()).filter(Boolean).map(x => ({ s: x, c: iconPartCodes_(x) }));
+  const keep = parts.filter(p => p.c.some(c => codes.indexOf(c) >= 0)), have = {};
+  keep.forEach(p => p.c.forEach(c => { have[c] = 1; }));
+  const add = codes.filter(c => !have[c]).map(c => { const g = GHS_STD.find(x => x.code === c); return g ? ghsIcons_([g.name]) : ''; }).filter(Boolean);
+  return keep.map(p => p.s).concat(add).join(',');
+}
+function chemTop_() {   // 물질명 → MSDS 목록 시트 제품 첫 줄의 그림문자 · 신호어 · 응급처치 (칸이 없으면 null)
+  const sh = findChemSheet_();
+  if (!sh || sh.getLastRow() < 2) return { sh: null, C: {}, map: {} };
+  const C = chemCols_(sh).C, v = sh.getDataRange().getDisplayValues(), map = {};
+  for (let r = 1; r < v.length; r++) {
+    const n = C.name >= 0 ? String(v[r][C.name] || '').trim() : '';
+    if (n && !map[n]) map[n] = { row: r + 1, icon: C.icon >= 0 ? String(v[r][C.icon] || '') : null, sig: C.sw >= 0 ? String(v[r][C.sw] || '') : null, em: C.em >= 0 ? String(v[r][C.em] || '') : null };
+  }
+  return { sh: sh, C: C, map: map };
+}
+function guideDiff_(a, b) {   // 바뀐 항목: 그림문자 · 신호어 · 응급처치(눈 · 피부 · 흡입 · 섭취)
+  a = a || {}; b = b || {};
+  const pc = d => (d.pictos || []).map(x => x.code).sort().join(',');
+  return { pic: pc(a) !== pc(b), sig: String(a.signal || '') !== String(b.signal || ''),
+           aid: GUIDE_AID_K.filter(k => String((a.aid || {})[k] || '') !== String((b.aid || {})[k] || '')) };
+}
+function guidePushMsds_(top, name, d, f) {
+  const m = top.sh && top.map[name]; if (!m) return [];
+  const done = [];
+  const set = (k, col, val) => { if (col < 0 || m[k] === null || String(val) === m[k]) return; top.sh.getRange(m.row, col + 1).setValue(safeCell_(val)); m[k] = String(val); done.push(k); };
+  if (f.pic) set('icon', top.C.icon, iconMerge_(m.icon, (d.pictos || []).map(x => x.code)));
+  if (f.sig && d.signal) set('sig', top.C.sw, d.signal);   // 신호어 '없음'(빈칸)은 MSDS 목록 값을 쓰라는 뜻 → 시트는 그대로
+  if (f.aid && f.aid.length) { const cur = emParse_(m.em); f.aid.forEach(k => { cur[k] = (d.aid || {})[k] || ''; }); set('em', top.C.em, emText_(cur)); }
+  return done;
+}
+function guideWrite_(sh, rowNo, name, data, ok, src, at, top) {
+  const cols = guideCols_(data), m = top && top.map[name];
+  data._sync = { gs: cols, ms: m ? { icon: m.icon, sig: m.sig, em: m.em } : null };
+  const json = JSON.stringify(data);
+  if (json.length > 45000) throw new Error('내용이 너무 깁니다');
+  const row = [name, cols.sig, ok ? 'Y' : '', at || nowKst_().replace('T', ' '), src || '', json, cols.pic, cols.ppe, cols.eye, cols.skin, cols.inhal, cols.ingest].map(safeCell_);
+  if (rowNo) sh.getRange(rowNo, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+}
+// 두 시트에서 사람이 고친 것을 찾아 맞춤 (30초에 한 번 · 관리요령 · MSDS 화면 · MSDS 목록을 열 때)
+function guideSync_(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force && cache.get('guideSync81')) return { n: 0, skip: true };
+  cache.put('guideSync81', '1', 30);
+  const sh0 = SS.getSheetByName(GUIDE_SHEET);
+  if (!sh0 || sh0.getLastRow() < 2) return { n: 0 };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { n: 0, busy: true };
+  const N = x => String(x == null ? '' : x).replace(/\r/g, '').trim();
+  const log = [];
+  try {
+    const sh = guideSheet_(), rows = guideRows_(), top = chemTop_();
+    rows.forEach(o => {
+      const d = o.data, sy = d._sync, m = top.map[o.name];
+      if (!sy || (m && !sy.ms)) { guideWrite_(sh, o._row, o.name, d, o.ok, o.src, o.at, top); return; }   // 처음: 고치는 칸 채우고 기준만 저장
+      const now = { sig: o.sig, pic: o.cols[0], ppe: o.cols[1], eye: o.cols[2], skin: o.cols[3], inhal: o.cols[4], ingest: o.cols[5] };
+      const gs = Object.keys(now).filter(k => N(now[k]) !== N((sy.gs || {})[k]));
+      const ms = m && sy.ms ? ['icon', 'sig', 'em'].filter(k => m[k] !== null && N(m[k]) !== N(sy.ms[k])) : [];
+      if (!gs.length && !ms.length) return;
+      const nd = JSON.parse(JSON.stringify(d)); nd.aid = nd.aid || {};
+      const push = { pic: false, sig: false, aid: [] }, why = [];
+      const desc = {}; (d.pictos || []).forEach(x => { desc[x.code] = x.desc || ''; });
+      // MSDS 목록 시트에서 고친 것 → 관리요령
+      if (ms.indexOf('icon') >= 0 && gs.indexOf('pic') < 0) { nd.pictos = iconCodesAll_(m.icon).map(c => ({ code: c, desc: desc[c] || '' })); why.push('MSDS목록:그림문자'); }
+      if (ms.indexOf('sig') >= 0 && gs.indexOf('sig') < 0) { nd.signal = m.sig; why.push('MSDS목록:신호어'); }
+      if (ms.indexOf('em') >= 0) { const e = emParse_(m.em); GUIDE_AID_K.forEach(k => { if (k in e && gs.indexOf(k) < 0) nd.aid[k] = e[k]; }); why.push('MSDS목록:응급처치'); }
+      // 관리요령 시트에서 고친 것 → 관리요령 + MSDS 목록 시트
+      if (gs.indexOf('pic') >= 0) {
+        const codes = []; String(now.pic || '').split(/[,·\n]/).forEach(x => { const c = ghsCode_(x); if (c && codes.indexOf(c) < 0) codes.push(c); });
+        nd.pictos = codes.map(c => ({ code: c, desc: desc[c] || '' })); push.pic = true; why.push('관리요령:그림문자');
+      }
+      if (gs.indexOf('sig') >= 0) { nd.signal = now.sig; push.sig = true; why.push('관리요령:신호어'); }
+      if (gs.indexOf('ppe') >= 0) { nd.ppe = guidePpeParse_(now.ppe); nd.ppeManual = true; why.push('관리요령:보호구'); }
+      GUIDE_AID_K.forEach(k => { if (gs.indexOf(k) >= 0) { nd.aid[k] = N(now[k]); push.aid.push(k); } });
+      if (push.aid.length) why.push('관리요령:응급처치');
+      const g = guideNormalize_(nd);
+      guidePushMsds_(top, o.name, g, push);
+      guideWrite_(sh, o._row, o.name, g, o.ok, '시트 수정', '', top);
+      log.push(o.name + ' (' + why.join(', ') + ')');
+    });
+  } finally { lock.releaseLock(); }
+  if (log.length) try { console.log('[관리요령 시트 연동] ' + log.join(' / ')); } catch (_) {}
+  return { n: log.length, log: log };
 }
 
 function guideOp_(req, s) {
@@ -5927,14 +6088,16 @@ function guideOp_(req, s) {
   switch (req.op) {
     case 'guide.auto': return guideAuto_(req);
     case 'guide.lite': {   // v21.78 로그인 없이: 모든 물질의 보호구(착용 조건) · 응급처치만 가볍게 → MSDS 화면이 그림문자와 같이 바로 그림
+      try { guideSync_(); } catch (e) { console.warn('guideSync', e); }   // v21.81 시트에서 고친 것 먼저 맞춤
       const out = {};
       guideRows_().forEach(o => { try { const g = guideNormalize_(o.data); out[o.name] = { ppe: g.ppe, aid: g.aid, ok: o.ok, signal: g.signal, pictos: g.pictos.map(x => ({ code: x.code })) }; } catch (_) {} });   // v21.80 관리자 확인한 그림문자 · 신호어도
       return { success: true, data: out, at: nowKst_() };
     }
     case 'guide.get': {   // 로그인 없이
       const want = Array.isArray(req.names) ? new Set(req.names.map(String)) : null;
+      try { guideSync_(); } catch (e) { console.warn('guideSync', e); }   // v21.81
       const out = {};
-      guideRows_().forEach(o => { if (!want || want.has(o.name)) out[o.name] = Object.assign({ ok: o.ok, at: o.at, src: o.src }, o.data, { ppe: guideNormalize_(o.data).ppe }); });   // v21.18 자동으로 읽은 것도 바로 출력 · v21.73 착용 조건은 지금 규칙으로
+      guideRows_().forEach(o => { if (!want || want.has(o.name)) { out[o.name] = Object.assign({ ok: o.ok, at: o.at, src: o.src }, o.data, { ppe: guideNormalize_(o.data).ppe }); delete out[o.name]._sync; } });   // v21.18 자동으로 읽은 것도 바로 출력 · v21.73 착용 조건은 지금 규칙으로
       return { success: true, data: out, ghs: GHS_NAMES };
     }
   }
@@ -5946,9 +6109,11 @@ function guideOp_(req, s) {
     case 'guide.save': {
       const name = String(req.name || '').trim();
       if (!name) return { success: false, error: '물질명이 없습니다' };
+      try { guideSync_(true); } catch (e) { console.warn('guideSync', e); }   // v21.81 시트에서 먼저 고친 것이 있으면 맞춘 뒤 저장
       const g = guideNormalize_(req.data || {});
-      guidePut_(name, g, !!req.ok, '관리자 확인');
-      return { success: true, name: name, data: g, ok: !!req.ok };
+      const pushed = guidePut_(name, g, !!req.ok, '관리자 확인', true);
+      delete g._sync;
+      return { success: true, name: name, data: g, ok: !!req.ok, msds: pushed };   // msds: MSDS 목록 시트에서 고친 칸 (icon · sig · em)
     }
     case 'guide.delete': {
       const cur = guideRows_().find(o => o.name === String(req.name || '').trim());
