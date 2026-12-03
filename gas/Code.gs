@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.78 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.79 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -196,7 +196,7 @@ function doPost(e) {
       case 'pdf.big':  result = requireAdmin_(s) || pdfBig_(req); break;
       case 'ra.meta': case 'ra.analyze': case 'ra.submit': case 'ra.mine': case 'ra.photo': case 'ra.list': case 'ra.update': case 'ra.delete':
                         result = raOp_(req, s); break;
-      case 'guide.get': case 'guide.lite': case 'guide.auto': case 'guide.extract': case 'guide.save': case 'guide.delete':
+      case 'guide.get': case 'guide.lite': case 'guide.auto': case 'guide.extract': case 'guide.batch': case 'guide.save': case 'guide.delete':
                         result = guideOp_(req, s); break;
       case 'ledger.list': case 'ledger.start': case 'ledger.import': case 'ledger.approve': case 'ledger.reject': case 'ledger.skip':
       case 'ledger.add': case 'ledger.edit': case 'ledger.delete': case 'ledger.mine': case 'ledger.readFile': case 'ledger.info': case 'ledger.editReport': case 'ledger.report':
@@ -5867,6 +5867,42 @@ function guideAuto_(req) {
   } finally { cache.remove(busyKey); }
 }
 
+/* v21.79 관리요령 미리 읽기 (관리자) — 관리요령을 출력하지 않아도 MSDS 화면에 보호구 · 응급처치가 보이게
+   · PDF가 있는데 아직 안 읽었거나 PDF가 바뀐 물질만 · 한 번에 4분 안에서 몇 개씩 (화면이 남은 것을 이어서 부름)
+   · dry: 남은 개수만 */
+function guideBatch_(req) {
+  const sh = findChemSheet_();
+  if (!sh) return { success: false, error: 'chemicals 시트가 없습니다' };
+  const { C } = chemCols_(sh);
+  const v = sh.getDataRange().getValues(), have = {};
+  guideRows_().forEach(o => { have[o.name] = o; });
+  const todo = [];
+  for (let i = 1; i < v.length; i++) {
+    const nm = C.name >= 0 ? String(v[i][C.name] || '').trim() : ''; if (!nm) continue;
+    const pdfId = guidePdfId_(C.pdf >= 0 ? v[i][C.pdf] : ''); if (!pdfId) continue;
+    const cur = have[nm];
+    if (cur && cur.data && (cur.ok || !cur.data.pdfId || cur.data.pdfId === pdfId)) continue;
+    if (todo.some(x => x.name === nm)) continue;
+    todo.push({ name: nm, pdfId: pdfId });
+  }
+  if (req.dry) return { success: true, left: todo.length, names: todo.slice(0, 50).map(x => x.name) };
+  const key = PROPS.getProperty('GEMINI_API_KEY');
+  if (!key) return { success: false, noKey: true, error: 'AI 키가 없습니다 — 관리자 화면 설정에서 Gemini 키를 저장하세요' };
+  const t0 = Date.now(), done = [], fail = [];
+  for (const x of todo) {
+    if (Date.now() - t0 > 240000 || done.length + fail.length >= (Number(req.max) || 8)) break;
+    try {
+      const bytes = DriveApp.getFileById(x.pdfId).getBlob().getBytes();
+      const r = guideRead_(bytes, key);
+      if (r.error) { fail.push({ name: x.name, error: r.error }); continue; }
+      r.g.pdfId = x.pdfId;
+      guidePut_(x.name, r.g, false, 'AI 미리 읽기(' + r.model + ')');
+      done.push(x.name);
+    } catch (e) { fail.push({ name: x.name, error: String(e.message || e).slice(0, 120) }); }
+  }
+  return { success: true, done: done, fail: fail, left: Math.max(0, todo.length - done.length - fail.length) };
+}
+
 function guidePut_(name, data, ok, src) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('서버가 바쁩니다');
@@ -5900,6 +5936,7 @@ function guideOp_(req, s) {
   if (deny) return deny;
   switch (req.op) {
     case 'guide.extract': return guideExtract_(req);
+    case 'guide.batch': return guideBatch_(req);   // v21.79 관리자: 아직 안 읽은 MSDS를 몇 개씩 미리 읽기
     case 'guide.save': {
       const name = String(req.name || '').trim();
       if (!name) return { success: false, error: '물질명이 없습니다' };
