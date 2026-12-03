@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.83 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.85 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -3386,6 +3386,24 @@ const GHS_STD = [
   { code: 'GHS08', name: '건강유해성', id: '11Fy3UgwWs0iVlhKlDYlF1qpNipyBwuek', alias: ['발암성', '생식독성', '생식세포변이원성', '호흡기과민성', '흡인유해성', '흡입유해성', '표적장기독성', '특정표적장기독성'] },
   { code: 'GHS09', name: '수생환경유해성', id: '1kmSmD_Su7h05Dl7IyCdiL4BI14JaoddS', alias: ['환경유해성', '수생환경', '환경', '수생생물유해성'] }
 ];
+// v21.85 H코드 → GHS 그림문자 (GHS 기준 · 우선순위: 해골이면 느낌표 빼고, 부식성이면 피부 · 눈 자극 느낌표 뺌)
+function ghsFromH_(txt) {
+  const hs = (String(txt || '').match(/H\d{3}/gi) || []).map(x => +x.slice(1));
+  const has = list => hs.some(h => list.indexOf(h) >= 0);
+  const out = [];
+  if (has([200, 201, 202, 203, 204, 205, 240, 241])) out.push('GHS01');
+  if (has([220, 221, 222, 223, 224, 225, 226, 228, 241, 242, 250, 251, 252, 260, 261])) out.push('GHS02');
+  if (has([270, 271, 272])) out.push('GHS03');
+  if (has([280, 281])) out.push('GHS04');
+  const g5 = has([290, 314, 318]); if (g5) out.push('GHS05');
+  const g6 = has([300, 301, 310, 311, 330, 331]); if (g6) out.push('GHS06');
+  const g8 = has([304, 334, 340, 341, 350, 351, 360, 361, 370, 371, 372, 373]);
+  const g7c = [302, 312, 332, 317, 335, 336, 420].concat(g5 ? [] : [315, 319]);
+  if (!g6 && has(g7c)) out.push('GHS07');
+  if (g8) out.push('GHS08');
+  if (has([400, 410, 411])) out.push('GHS09');
+  return out;
+}
 function ghsKey_(x) { return String(x || '').replace(/[\s·,()\[\]_\-\/.]/g, '').toLowerCase(); }
 // 이름 · 코드 목록 → { names: 표준 이름(코드 순, 중복 없음), unknown: 못 맞춘 것 }
 function ghsNormalize_(list) {
@@ -3469,11 +3487,15 @@ function aiJudge_(data) {
   } catch (_) {}
   const names = rows.map(r => r.product);
   const pname = String(p.name || '').trim();
+  // v21.85 AI가 그림문자를 비워 두면 H코드(2번 유해 · 위험 문구)로 추정 — 화면에서 확인
+  const picH = (function(){ const n = ghsNormalize_(p.pictograms).names; if (n.length) return { names: n, fromH: '' };
+    const hs = [String((p.ra || {}).hcodes || '')].concat((data.components || []).map(c => String((c.ra || {}).hcodes || ''))).join(',');
+    const codes = ghsFromH_(hs); return { names: codes.length ? ghsNormalize_(codes).names : [], fromH: codes.length ? (hs.match(/H\d{3}/gi) || []).map(x => x.toUpperCase()).filter((x, i, a) => a.indexOf(x) === i).join(',') : '' }; })();
   return {
     ppe: (function(){ const s8 = p.sec8 || {}; try { return guidePpe_({ resp: guideStr_(s8.resp, 300), eye: guideStr_(s8.eye, 300), hand: guideStr_(s8.hand, 300), body: guideStr_(s8.body, 300) }, guideStr_(p.p280, 300), []); } catch (_) { return null; } })(),   // v21.73 8번 개인보호구 · 착용 조건
     sec8: p.sec8 || {},
     product: { name: pname, manufacturer: String(p.manufacturer || '').trim(), usage: String(p.usage || '').trim(), signalWord: String(p.signalWord || '').trim(),
-               pictograms: ghsNormalize_(p.pictograms).names, pictoUnknown: ghsNormalize_(p.pictograms).unknown,
+               pictograms: picH.names, pictoUnknown: ghsNormalize_(p.pictograms).unknown, pictoFromH: picH.fromH,
                emergency: p.emergency || {}, ra: chemraProdNorm_(p.ra) },
     components: comps,
     targetManage: comps.some(c => c.managed), specialManage: comps.some(c => c.special),
@@ -3567,6 +3589,13 @@ function chemBlock_(sheet, name) {
   const nm = r => C.name >= 0 ? String(v[r][C.name] || '').trim() : '';
   let start = -1;
   for (let r = 1; r < v.length; r++) if (nm(r) === name) { start = r; break; }
+  if (start < 0) {   // v21.84 화면이 같은 이름 물질을 '이름 · 제조사'(제조사가 없으면 '이름 · #2')로 따로 보여 줌 → 그 줄 찾기
+    const i = name.lastIndexOf(' · ');
+    if (i > 0) {
+      const base = name.slice(0, i), mf = name.slice(i + 3).trim(); let k = 0;
+      for (let r = 1; r < v.length; r++) if (nm(r) === base) { k++; const m = C.mf >= 0 ? String(disp[r][C.mf] || '').trim() : ''; if (k > 1 && (m === mf || mf === '#' + k)) { start = r; break; } }
+    }
+  }
   if (start < 0) return null;
   let end = start + 1;
   while (end < v.length && !nm(end) && disp[end].some(x => String(x).trim())) end++;
@@ -5847,6 +5876,19 @@ function guideExtract_(req) {
 //  · 이미 읽은 것(같은 PDF)은 다시 읽지 않음 → 두 번째부터 바로 · PDF 링크가 바뀌면 다시 읽음
 //  · 같은 물질을 여러 명이 동시에 누르면 한 번만 읽음(나머지는 잠시 뒤 다시 확인) · 하루 자동 읽기 한도
 const GUIDE_AUTO_LIMIT = 80;   // 기본값 — 스크립트 속성 GUIDE_AUTO_LIMIT 에 숫자를 넣으면 그 값
+function guideFromSheet_(blk) {
+  const pr = blk.product || {}, e = emParse_(pr.emergency);
+  const aid = {}; GUIDE_AID_K.forEach(k => { aid[k] = e[k] || ''; });
+  if (!GUIDE_AID_K.some(k => aid[k]) && e._rest) aid.skin = e._rest;
+  return guideNormalize_({
+    name: pr.name, signal: pr.signalWord || '', pictos: iconCodesAll_(pr.iconUrl).map(c => ({ code: c, desc: '' })),
+    h: [], extra: [], p: {}, sec8: {}, aid: aid, spill: [],
+    supplier: { name: pr.manufacturer || '' }, rev: '',
+    comps: (blk.components || []).map(c => ({ name: c.name, cas: c.cas, amount: c.amount })),
+    warnings: ['MSDS PDF가 없어 MSDS 목록 시트 자료(그림문자 · 신호어 · 응급처치 · 성분)로 만들었습니다 — 유해위험 · 예방조치 문구 · 보호구는 MSDS PDF를 등록하거나 관리자 [내용 고치기]로 넣어 주세요']
+  });
+}
+
 function guideAuto_(req) {
   const name = String(req.name || '').trim();
   if (!name) return { success: false, error: '물질명이 없습니다' };
@@ -5855,8 +5897,15 @@ function guideAuto_(req) {
   if (!blk) return { success: false, error: 'MSDS 목록에서 물질을 찾지 못했습니다 — 보건관리실(내선 3293 · 3034)에 알려 주세요' };
   const pdfId = guidePdfId_(blk.product.pdfUrl);
   const cur = guideRows_().find(o => o.name === name);
-  if (cur && cur.data && (cur.ok || !pdfId || !cur.data.pdfId || cur.data.pdfId === pdfId)) return { success: true, name: name, data: Object.assign({ ok: cur.ok, at: cur.at, src: cur.src }, cur.data), cached: true };
-  if (!pdfId) return { success: false, noPdf: true, error: '이 물질은 MSDS PDF가 등록되어 있지 않아 자동으로 읽을 수 없습니다 — 보건관리실(내선 3293 · 3034)에 알려 주세요' };
+  const fromSheet = cur && /^시트 자료/.test(String(cur.src || ''));   // v21.84 PDF가 없어 시트로 만든 것 → PDF가 등록되면 다시 읽음
+  if (cur && cur.data && (cur.ok || !pdfId || (!cur.data.pdfId && !fromSheet) || cur.data.pdfId === pdfId)) return { success: true, name: name, data: Object.assign({ ok: cur.ok, at: cur.at, src: cur.src }, cur.data), cached: true };
+  // v21.84 MSDS PDF가 없으면: MSDS 목록 시트 자료(그림문자 · 신호어 · 응급처치 · 성분 · 공급자)로 관리요령을 만들어 출력되게
+  if (!pdfId) {
+    const g = guideFromSheet_(blk);
+    guidePut_(name, g, false, '시트 자료(PDF 없음)');
+    delete g._sync;
+    return { success: true, name: name, data: Object.assign({ ok: false, at: nowKst_().replace('T', ' '), src: '시트 자료(PDF 없음)' }, g), fromSheet: true };
+  }
   const key = PROPS.getProperty('GEMINI_API_KEY');
   if (!key) return { success: false, noKey: true, error: 'AI 설정이 아직 안 되어 자동으로 읽을 수 없습니다 — 보건관리실(내선 3293 · 3034)에 알려 주세요' };
   const cache = CacheService.getScriptCache(), busyKey = 'guide_busy_' + sha256Hex_(name).slice(0, 16), dayKey = 'guide_auto_' + todayKst_();
@@ -6007,10 +6056,13 @@ function iconMerge_(str, codes) {   // 남아 있는 그림은 시트의 주소 
 function chemTop_() {   // 물질명 → MSDS 목록 시트 제품 첫 줄의 그림문자 · 신호어 · 응급처치 (칸이 없으면 null)
   const sh = findChemSheet_();
   if (!sh || sh.getLastRow() < 2) return { sh: null, C: {}, map: {} };
-  const C = chemCols_(sh).C, v = sh.getDataRange().getDisplayValues(), map = {};
+  const C = chemCols_(sh).C, v = sh.getDataRange().getDisplayValues(), map = {}, cnt = {};
   for (let r = 1; r < v.length; r++) {
     const n = C.name >= 0 ? String(v[r][C.name] || '').trim() : '';
-    if (n && !map[n]) map[n] = { row: r + 1, icon: C.icon >= 0 ? String(v[r][C.icon] || '') : null, sig: C.sw >= 0 ? String(v[r][C.sw] || '') : null, em: C.em >= 0 ? String(v[r][C.em] || '') : null };
+    if (!n) continue;
+    cnt[n] = (cnt[n] || 0) + 1;   // v21.84 같은 이름 두 번째부터는 화면 이름('이름 · 제조사')으로
+    const key = cnt[n] === 1 ? n : n + ' · ' + ((C.mf >= 0 ? String(v[r][C.mf] || '').trim() : '') || ('#' + cnt[n]));
+    if (!map[key]) map[key] = { row: r + 1, icon: C.icon >= 0 ? String(v[r][C.icon] || '') : null, sig: C.sw >= 0 ? String(v[r][C.sw] || '') : null, em: C.em >= 0 ? String(v[r][C.em] || '') : null };
   }
   return { sh: sh, C: C, map: map };
 }
