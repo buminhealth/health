@@ -946,6 +946,7 @@ textarea.fc{resize:vertical;min-height:88px;line-height:1.75;font-size:11.5px}
 .ms-h3 i{width:10px;height:10px;background:var(--bm-g5)}
 .ms-h3.em{color:#A3302A}.ms-h3.em i{background:#C23B32}
 .ms-warn{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center;background:#FAFAF8;border:1px solid #ECEBE7;border-radius:8px;padding:14px 16px}
+.ms-ct .ms-yes{color:#2F5A10;font-weight:700}
 .ms-pgms{display:flex;flex-wrap:wrap;gap:8px}
 .ms-pgm{margin:0;width:86px;text-align:center}
 .ms-pgm div{width:80px;height:80px;margin:0 auto;background:#fff;border:1px solid var(--bm-line);border-radius:4px;display:grid;place-items:center;padding:4px;box-sizing:border-box}
@@ -5685,7 +5686,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.68';
+  var SERVER_EXPECT = 'v21.78';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -6395,6 +6396,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
           '<label style="font-size:14px;font-weight:700"><input type="checkbox" id="ai-sp"' + (draft.specialManage ? ' checked' : '') + '> 특별관리물질</label>' +
           '<span style="font-size:13px;color:#5A5650">특검 · 측정 빈칸은 미해당으로 등록됩니다</span>' +
         '</div>' +
+        (draft.ppe && window.BMPPE ? '<div style="margin:0 0 10px;padding:8px 12px;border:1px solid #DDDBD5;border-radius:6px;background:#FAFAF8;font-size:14px"><b>개인보호구 (MSDS 8번)</b> · ' + BMPPE.html(draft.ppe) + '</div>' : '') +   // v21.73
         (window.BMCRA ? BMCRA.reviewBox(draft) : '') +   // v21.40 위험성평가 (자동)
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid #ECEBE7">' +
           '<b style="font-size:14px">개정 MSDS면</b><select id="ai-target" style="' + IN + ';width:auto;min-width:240px"><option value="">비교할 기존 제품 선택…</option>' +
@@ -6951,7 +6953,10 @@ function showDetail(name){
   // v19.7: 특검 · 작측 빈칸 = 미해당, 메모1(판정 비고) · 메모2(사용 위치)를 비고 칸에 표시
   const _na='<span class="ms-na">미해당</span>';
   const _hasMemo=(p.components||[]).some(c=>_tv(c.memo)||_tv(c.memo2));
-  const compRows=(p.components||[]).map(c=>`<tr><td class="ms-cn">${c.compName||c.name||'-'}</td><td>${_fixCas(c.casNumber||c.cas)||'-'}</td><td class="ms-amt">${_fixAmount(c.amount)||'-'}</td><td>${bmEsc(_tv(c.workEnv))||_na}</td><td>${bmEsc(_tv(c.healthCheck))||_na}</td>${_hasMemo?`<td class="ms-memo">${_tv(c.memo)?`<b>${bmEsc(_tv(c.memo))}</b>`:''}${_tv(c.memo2)?`<small>${bmEsc(_tv(c.memo2))}</small>`:''}</td>`:''}</tr>`).join('');
+  // v21.75 성분 줄마다 관리대상 · 특별관리대상 (시트 성분 줄 값 · 성분 줄 값이 하나도 없으면 제품 값)
+  const _perComp=(p.components||[]).some(c=>c.targetManage!==undefined||c.specialManage!==undefined);
+  const _yn=(v)=>bmTruthy(v)?'<b class="ms-yes">해당</b>':_na;
+  const compRows=(p.components||[]).map(c=>`<tr><td class="ms-cn">${c.compName||c.name||'-'}</td><td>${_fixCas(c.casNumber||c.cas)||'-'}</td><td class="ms-amt">${_fixAmount(c.amount)||'-'}</td><td>${_yn(_perComp?c.targetManage:p.targetManage)}</td><td>${_yn(_perComp?c.specialManage:p.specialManage)}</td><td>${bmEsc(_tv(c.workEnv))||_na}</td><td>${bmEsc(_tv(c.healthCheck))||_na}</td></tr>`).join('');
   const lines=(p.emergency||'').split('\n').filter(l=>l.trim());
   const emRows=lines.map(line=>{let title='안내',desc=line;if(line.includes(']')){const pts=line.split(']');title=pts[0].replace('[','');desc=pts.slice(1).join(']');}return`<tr><th>[${title}]</th><td>${desc.trim().replace(/\n/g,'<br>')}</td></tr>`;}).join('');
   // ★ boolean(true/false) + string("해당"/"TRUE"/"o"/"O"/"●") 등 모든 표기 처리
@@ -6992,7 +6997,7 @@ function showDetail(name){
         <span class="ms-kind">${_eduDept?bmEsc(_eduDept)+' · ':''}${_special?'특별안전보건교육 대상':'MSDS 교육 대상'}</span>
       </div>
     </div>
-    <h4 class="ms-h3"><i></i>경고표지 및 관리대상 ${swHtml}</h4>
+    <h4 class="ms-h3"><i></i>경고표지 및 보호구 ${swHtml}</h4>
     <div class="ms-warn">
       <div class="ms-pgms">${iconHtml}</div>
       <div class="ms-mbs">
@@ -7003,7 +7008,7 @@ function showDetail(name){
       </div>
     </div>
     <h4 class="ms-h3"><i></i>구성성분 및 관리정보</h4>
-    <div class="table-wrap ms-tw"><table class="ctbl ms-ct"><thead><tr><th>성분명</th><th>CAS NO.</th><th>함량(%)</th><th>작업측정</th><th>건강진단</th>${_hasMemo?'<th>비고</th>':''}</tr></thead><tbody>${compRows||'<tr><td colspan="5" class="ms-none">정보 없음</td></tr>'}</tbody></table></div>
+    <div class="table-wrap ms-tw"><table class="ctbl ms-ct"><thead><tr><th>성분명</th><th>CAS NO.</th><th>함량(%)</th><th>관리대상</th><th>특별관리대상</th><th>작업측정</th><th>건강진단</th></tr></thead><tbody>${compRows||'<tr><td colspan="7" class="ms-none">정보 없음</td></tr>'}</tbody></table></div>
     ${emRows?`<h4 class="ms-h3 em"><i></i>응급처치 요령</h4><div class="table-wrap ms-tw"><table class="ctbl em-tbl ms-et"><tbody>${emRows}</tbody></table></div>`:''}
   </div>`;
   document.getElementById('detailView').scrollTo({top:0,behavior:'smooth'});
@@ -20186,7 +20191,7 @@ self.addEventListener('fetch',e=>{
   }
   // 짝수 = 좌우 두 칸(세로 먼저: 2→1+1, 4→2+2, 6→3+3), 홀수 = 한 칸에 연달아
   function hHtml(list, fs){
-    var n = list.length, base = 'flex:1 1 auto;margin:0;padding:6px 10px;list-style:none;align-content:center;column-gap:16px;font-size:calc(' + (fs || 14) + 'px * var(--k, 1));line-height:1.55;';
+    var n = list.length, base = 'flex:1 1 auto;margin:0;padding:.4em 12px;list-style:none;align-content:center;column-gap:16px;font-size:calc(' + (fs || 14) + 'px * var(--k, 1));line-height:1.45;';
     // v21.18 두 칸 격자 — 반 칸에서 두 줄이 되는 긴 문구는 fitA4가 한 줄 전체 칸으로 옮기고, 짧은 문구는 빈자리에 채움(dense)
     var st = base + 'display:grid;grid-template-columns:repeat(' + (n > 1 ? 2 : 1) + ',minmax(0,1fr));grid-auto-flow:row dense;';
     return '<ul data-h style="' + st + '">' + list.map(function(t){ return '<li style="white-space:nowrap;overflow:hidden">• ' + esc(t) + '</li>'; }).join('') + '</ul>';
@@ -20195,12 +20200,13 @@ self.addEventListener('fetch',e=>{
   function bullets(arr){ return '<div style="flex:1 1 0;min-width:0;width:0;max-width:100%">' + arr.map(function(l){ return '<span data-l style="display:block;white-space:nowrap;overflow:hidden;padding-left:.9em;text-indent:-.9em">• ' + esc(l) + '</span>'; }).join('') + '</div>'; }
   function sentences(t){ return String(t || '').split(/(?<=[.다])\s+/).map(function(x){ return x.trim(); }).filter(Boolean); }
   function ppeItems(g){
-    var q = g.ppe || {}, out = [];
-    if(q.resp === 'gas') out.push({ img: IMG.PPE_gasmask, name: '방독마스크' });
-    else if(q.resp === 'dust') out.push({ img: IMG.PPE_dustmask, name: '방진마스크' });
-    if(q.eye) out.push({ img: IMG.PPE_goggle, name: '보안경' });
-    if(q.hand) out.push({ img: IMG.PPE_glove, name: '보호장갑' });
-    if(q.body) out.push({ img: IMG.PPE_suit, name: '보호의' });
+    var q = g.ppe || {}, c = q.cond || {}, out = [];
+    var pf = function(k){ return c[k] ? '(' + c[k] + ') ' : ''; };   // v21.73 MSDS 8번 착용 조건 — (노출시) · (필요시)
+    if(q.resp === 'gas') out.push({ img: IMG.PPE_gasmask, name: '방독마스크', label: pf('resp') + '방독마스크' });
+    else if(q.resp === 'dust') out.push({ img: IMG.PPE_dustmask, name: '방진마스크', label: pf('resp') + '방진마스크' });
+    if(q.eye) out.push({ img: IMG.PPE_goggle, name: '보안경', label: pf('eye') + '보안경' });
+    if(q.hand) out.push({ img: IMG.PPE_glove, name: '보호장갑', label: pf('hand') + '보호장갑' });
+    if(q.body) out.push({ img: IMG.PPE_suit, name: '보호의', label: pf('body') + '보호의' });
     return out;
   }
   function compLine(g, p){
@@ -20215,11 +20221,13 @@ self.addEventListener('fetch',e=>{
 
   /* ── A4 그리기 (794 × 1123px = A4 96dpi) ── */
   var B = '1.5px solid #111', b1 = '1px solid #111';
-  var LBL = 'flex:0 0 150px;display:grid;place-items:center;border-right:' + B + ';font-size:19px;font-weight:700;text-align:center;line-height:1.3';
-  var CELL = 'flex:1 1 auto;display:flex;align-items:center;padding:2px 10px;font-size:calc(14px * var(--k, 1));line-height:1.45';
+  var LBL = 'flex:0 0 150px;display:grid;place-items:center;border-right:' + B + ';padding:.3em 4px;font-size:calc(19px * var(--k, 1));font-weight:700;text-align:center;line-height:1.3';
+  // v21.71 칸 안 위아래 간격 = 글자 크기에 비례(.4em) · 줄 간격 1.45 → 1줄 · 2줄 · 3줄 모두 같은 규칙
+  var CELL = 'flex:1 1 auto;display:flex;align-items:center;padding:.4em 12px;font-size:calc(14px * var(--k, 1));line-height:1.45';
+  var SUB = 'flex:0 0 64px;display:grid;place-items:center;border-right:' + b1 + ';font-size:calc(15px * var(--k, 1));font-weight:700;text-align:center';
   function signalCell(sig, top, w, fs){
-    return '<div style="flex:0 0 ' + (w || 118) + 'px;display:flex;flex-direction:column"><div style="flex:0 0 ' + top + 'px;display:grid;place-items:center;font-size:' + (fs ? fs - 6 : 24) + 'px">신호어</div>' +
-      '<div style="flex:1 1 auto;display:grid;place-items:center;border-top:' + b1 + ';font-size:' + (fs || 30) + 'px;font-weight:700;color:#C0201A">' + esc(sig || '-') + '</div></div>';
+    return '<div style="flex:0 0 ' + (w || 118) + 'px;display:flex;flex-direction:column"><div style="flex:0 0 ' + top + 'px;display:grid;place-items:center;font-size:' + (fs ? fs - 6 : 24) + 'px;font-weight:700">신호어</div>' +
+      '<div style="flex:1 1 auto;display:grid;place-items:center;border-top:' + b1 + ';font-size:' + Math.round((fs || 30) * 1.2) + 'px;font-weight:700;color:#C0201A">' + esc(sig || '-') + '</div></div>';
   }
   // 그림문자 개수에 따라 그림 · 글자 크기 (한 줄에 모두 들어가게)
   function picSize(n, base){ return n <= 3 ? base : n === 4 ? Math.round(base * 0.93) : n === 5 ? Math.round(base * 0.82) : n === 6 ? Math.round(base * 0.7) : Math.round(base * 0.6); }
@@ -20240,22 +20248,22 @@ self.addEventListener('fetch',e=>{
   }
   function picCell(x, top, img, fsName, fsDesc){
     return '<div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;border-right:' + B + '"><div style="flex:0 0 ' + top + 'px;display:grid;place-items:center"><img src="' + IMG[x.code] + '" alt="' + esc(GHS[x.code]) + '" style="width:' + img + 'px;height:' + img + 'px;display:block"></div>' +
-      '<div style="flex:0 0 32px;display:grid;place-items:center;border-top:' + b1 + ';font-size:' + (fsName || 16) + 'px">' + esc(GHS[x.code]) + '</div>' +
-      '<div data-pd="1" title="' + esc(x.desc || '') + '" style="flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;border-top:' + b1 + ';padding:0 4px;font-size:' + (fsDesc || 12) + 'px;line-height:1.3;text-align:center;overflow:hidden">' + pdLines(x) + '</div></div>';
+      '<div style="flex:0 0 32px;display:grid;place-items:center;border-top:' + b1 + ';font-size:' + (fsName || 15) + 'px;font-weight:700">' + esc(GHS[x.code]) + '</div>' +
+      '<div data-pd="1" title="' + esc(x.desc || '') + '" style="flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;border-top:' + b1 + ';padding:.3em 4px;font-size:calc(' + (fsDesc || 14) + 'px * var(--k, 1));line-height:1.35;text-align:center;overflow:hidden">' + pdLines(x) + '</div></div>';
   }
   function nameBrk(n){ return esc(n).replace(/\(/g, '<wbr>(').replace(/_/g, '_<wbr>'); }   // v21.18 '…(말통)'의 ')'만 넘어가지 않게
   function pageFull(g, p){
     var pics = pictos(g, p), name = esc(p.name), top;
-    var n = pics.length, im = picSize(n, 112), nameFs = n >= 6 ? 13 : n === 5 ? 14.5 : 16, descFs = n >= 5 ? 12 : 13.5;
+    var n = pics.length, im = picSize(n, 112), nameFs = n >= 6 ? 13 : n === 5 ? 14 : 15, descFs = n >= 6 ? 12 : n === 5 ? 13 : 14;   // v21.71 이름 = 예방 · 대응 칸(15) · 설명 = 예방 설명(14)
     if(pics.length >= 3){   // 그림문자 3개 이상: 물질명은 위 한 줄 (5개 이상이면 그림을 줄여 모두 넣음)
-      top = '<div style="flex:0 0 80px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-bottom:' + B + ';padding:0 8px;text-align:center"><b style="font-size:' + (p.name.length > 24 ? 26 : 34) + 'px;font-weight:800;line-height:1.15">' + name + '</b>' +
+      top = '<div style="flex:0 0 80px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-bottom:' + B + ';padding:0 8px;text-align:center"><b style="font-size:' + (p.name.length > 30 ? 30 : p.name.length > 24 ? 34 : 42) + 'px;font-weight:700;line-height:1.15">' + name + '</b>' +
         '</div>' +
         '<div style="flex:0 0 198px;display:flex;border-bottom:' + B + '">' + pics.map(function(x){ return picCell(x, 118, im, nameFs, descFs); }).join('') + signalCell(g.signal || p.signalWord, 118, n >= 6 ? 96 : 118) + '</div>';
     } else {               // 1~2개: 물질명은 왼쪽 큰 칸
       var nameW = n <= 1 ? 380 : 250;   // v21.19 물질명 칸 넓게 · 그림 칸 줄임 (그림문자 1개 380px)
       top = '<div style="flex:0 0 236px;display:flex;border-bottom:' + B + '"><div style="flex:0 0 ' + nameW + 'px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:8px;box-sizing:border-box;border-right:' + B + ';text-align:center;word-break:keep-all;overflow-wrap:anywhere">' +
-        '<b style="font-size:' + (p.name.length > 24 ? 28 : p.name.length > 14 ? 32 : 40) + 'px;font-weight:700;line-height:1.12">' + nameBrk(p.name) + '</b></div>' +
-        (pics.length ? pics.map(function(x){ return picCell(x, 150, 112, 17, 15); }).join('') : '<div style="flex:1 1 auto;display:grid;place-items:center;border-right:' + B + ';font-size:15px;color:#555">그림문자 없음</div>') +
+        '<b style="font-size:' + (p.name.length > 24 ? 32 : p.name.length > 14 ? 38 : 46) + 'px;font-weight:700;line-height:1.12">' + nameBrk(p.name) + '</b></div>' +
+        (pics.length ? pics.map(function(x){ return picCell(x, 150, 112, 15, 14); }).join('') : '<div style="flex:1 1 auto;display:grid;place-items:center;border-right:' + B + ';font-size:15px;color:#555">그림문자 없음</div>') +
         signalCell(g.signal || p.signalWord, 150) + '</div>';
     }
     var hl = hList(g);
@@ -20264,20 +20272,20 @@ self.addEventListener('fetch',e=>{
     var pp = ppeItems(g), sup = g.supplier || {};
     return '<section class="pg"><style>.pg[data-trim="2"] .gs3,.pg[data-trim="1"] .gs3,.pg[data-trim="1"] .gs2{display:none}</style><div data-fit="1" style="height:100%;display:flex;flex-direction:column;border:2px solid #111;box-sizing:border-box;overflow:hidden">' +
       '<div style="flex:0 0 50px;display:grid;place-items:center;background:#E6EFD8;border-bottom:' + B + ';font-size:26px;font-weight:800;letter-spacing:4px">화학물질 작업공정별 관리요령</div>' + top +
-      '<div style="flex:0 0 auto;min-height:var(--hmin, ' + (hl.length > 4 ? 108 : 84) + 'px);display:flex;border-bottom:' + B + '"><div style="' + LBL + '">유해위험 문구</div>' + hHtml(hl) + '</div>' +
-      (pr.length ? '<div style="flex:0 0 auto;min-height:150px;display:flex;border-bottom:' + B + '"><div style="' + LBL + '"><span>취급시 주의사항<br><span style="font-size:13.5px;font-weight:400;color:#444">(예방조치문구)</span></span></div><div style="flex:1 1 auto;display:flex;flex-direction:column">' +
-        pr.map(function(r, i){ return '<div style="flex:1 0 auto;display:flex;' + (i ? 'border-top:' + b1 : '') + '"><div style="flex:0 0 64px;display:grid;place-items:center;border-right:' + b1 + ';font-size:15px;font-weight:700">' + r[1] + '</div><div style="' + CELL + '">' + bullets(g.p[r[0]].slice(0, r[2])) + '</div></div>'; }).join('') + '</div></div>' : '') +
-      '<div style="flex:0 0 var(--ppe, 136px);display:flex;border-bottom:' + B + '"><div style="' + LBL + '">적절한 보호구</div>' +
-        (pp.length ? '<div style="flex:1 1 auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;align-content:center;gap:4px;padding:6px 8px">' +
-          pp.map(function(q){ return '<figure style="margin:0;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0"><img src="' + q.img + '" alt="' + q.name + '" style="width:var(--ppei, 86px);height:var(--ppei, 86px);border-radius:50%;display:block"><figcaption style="font-size:13px;font-weight:700;text-align:center">' + q.name + '</figcaption></figure>'; }).join('') + '</div>'
+      '<div style="flex:0 0 auto;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">유해위험 <br data-lb>문구</div>' + hHtml(hl) + '</div>' +
+      (pr.length ? '<div style="flex:0 0 auto;display:flex;border-bottom:' + B + '"><div style="' + LBL + '"><span>취급시 <br data-lb>주의사항<br><span style="font-size:.7em;font-weight:400;color:#444">(예방조치문구)</span></span></div><div style="flex:1 1 auto;display:flex;flex-direction:column">' +
+        pr.map(function(r, i){ return '<div style="flex:0 0 auto;display:flex;' + (i ? 'border-top:' + b1 : '') + '"><div style="' + SUB + '">' + r[1] + '</div><div style="' + CELL + '">' + bullets(g.p[r[0]].slice(0, r[2])) + '</div></div>'; }).join('') + '</div></div>' : '') +
+      '<div style="flex:0 0 auto;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">적절한 <br data-lb>보호구</div>' +
+        (pp.length ? '<div style="flex:1 1 auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;align-content:center;gap:4px;padding:.4em 8px">' +
+          pp.map(function(q){ return '<figure style="margin:0;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0"><img src="' + q.img + '" alt="' + q.name + '" style="width:var(--ppei, 104px);height:var(--ppei, 104px);border-radius:50%;display:block"><figcaption style="font-size:calc(14px * var(--k, 1));font-weight:400;line-height:1.45;text-align:center">' + (q.label || q.name) + '</figcaption></figure>'; }).join('') + '</div>'
           : '<div style="' + CELL + '">해당 없음 (MSDS 8번 참조)</div>') + '</div>' +
-      '<div style="flex:1 0 auto;min-height:120px;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">응급조치<br>요령</div><div style="flex:1 1 auto;display:flex;flex-direction:column">' +
-        (em.length ? em.map(function(r, i){ return '<div style="flex:1 0 auto;display:flex;' + (i ? 'border-top:' + b1 : '') + '"><div style="flex:0 0 64px;display:grid;place-items:center;border-right:' + b1 + ';font-size:15px;font-weight:700">' + r[1] + '</div><div style="' + CELL + ';padding:1px 10px"><span>' + sentences(g.aid[r[0]]).slice(0, 3).map(function(l, k){ return '<span class="gs' + (k + 1) + '" style="display:block">• ' + esc(l) + '</span>'; }).join('') + '</span></div></div>'; }).join('')
+      '<div style="flex:0 0 auto;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">응급처치 <br data-lb>요령</div><div style="flex:1 1 auto;display:flex;flex-direction:column">' +
+        (em.length ? em.map(function(r, i){ return '<div style="flex:0 0 auto;display:flex;' + (i ? 'border-top:' + b1 : '') + '"><div style="' + SUB + '">' + r[1] + '</div><div style="' + CELL + '"><span>' + sentences(g.aid[r[0]]).slice(0, 3).map(function(l, k){ return '<span class="gs' + (k + 1) + '" style="display:block">• ' + esc(l) + '</span>'; }).join('') + '</span></div></div>'; }).join('')
           : '<div style="' + CELL + '">' + esc(p.emergency || 'MSDS 4번 참조') + '</div>') + '</div></div>' +
-      '<div style="flex:0 0 auto;min-height:80px;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">사고시 대처방법</div><div style="' + CELL + '">' + ((g.spill || []).length ? bullets(g.spill.slice(0, 3)) : '• MSDS 6번(누출 사고 시 대처방법) 참조') + '</div></div>' +
-      '<div style="flex:0 0 48px;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">공급자 정보</div><div style="' + CELL + ';padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b>' + esc(sup.name || p.manufacturer || '') + '</b>' +
+      '<div style="flex:0 0 auto;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">사고시 <br data-lb>대처방법</div><div style="' + CELL + '">' + ((g.spill || []).length ? bullets(g.spill.slice(0, 3)) : '• MSDS 6번(누출 사고 시 대처방법) 참조') + '</div></div>' +
+      '<div style="flex:0 0 auto;display:flex;border-bottom:' + B + '"><div style="' + LBL + '">공급자 <br data-lb>정보</div><div style="' + CELL + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b>' + esc(sup.name || p.manufacturer || '') + '</b>' +
         (sup.addr ? '&#160;· ' + esc(sup.addr) : '') + (sup.tel ? ' · 긴급전화 ' + esc(sup.tel) : '') + '</div></div>' +
-      '<div style="flex:0 0 32px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:13px"><span>기타 자세한 내용은 물질안전보건자료(MSDS) 참조</span><span style="color:#444">' + (g.rev ? 'MSDS 최종 개정 ' + esc(g.rev) : '') + '</span></div>' +
+      '<div data-gap style="flex:1 0 auto;min-height:32px;display:flex;align-items:flex-start;padding:7px 12px 0;font-size:13px"><span>기타 자세한 내용은 물질안전보건자료(MSDS) 참조</span></div>' +
     '</div></section>';
   }
   // 부서 전체: 반 장 요약 (그림문자 + 유해위험 + 예방조치 + 공급처), A4 한 장에 2개
@@ -20311,8 +20319,9 @@ self.addEventListener('fetch',e=>{
         '<div style="flex:0 0 34px;display:flex;border-bottom:' + B + ';background:#F4F4F2;font-size:16px;font-weight:700"><div style="flex:0 0 180px;display:grid;place-items:center;border-right:' + B + '">물질명</div><div style="flex:1;display:grid;place-items:center">보호구</div></div>' +
         items.slice(i, i + 6).map(function(it){
           var q = it.g.ppe || {}, comps = (it.g.comps && it.g.comps[0]) || {};
-          var cells = [[q.resp === 'gas' ? IMG.PPE_gasmask : q.resp === 'dust' ? IMG.PPE_dustmask : '', q.resp === 'dust' ? '방진마스크' : '방독마스크'],
-                       [q.eye ? IMG.PPE_goggle : '', '보안경'], [q.hand ? IMG.PPE_glove : '', '보호장갑'], [q.body ? IMG.PPE_suit : '', '보호의']];
+          var qc = q.cond || {}, pf = function(k){ return q[k] && qc[k] ? '(' + qc[k] + ') ' : ''; };   // v21.73 착용 조건
+          var cells = [[q.resp === 'gas' ? IMG.PPE_gasmask : q.resp === 'dust' ? IMG.PPE_dustmask : '', pf('resp') + (q.resp === 'dust' ? '방진마스크' : '방독마스크')],
+                       [q.eye ? IMG.PPE_goggle : '', pf('eye') + '보안경'], [q.hand ? IMG.PPE_glove : '', pf('hand') + '보호장갑'], [q.body ? IMG.PPE_suit : '', pf('body') + '보호의']];
           return '<div style="flex:0 0 162px;display:flex;border-bottom:' + B + '"><div style="flex:0 0 180px;display:flex;flex-direction:column;border-right:' + B + ';background:#F3F8EC">' +
             '<div style="flex:1;display:flex;align-items:center;justify-content:center;padding:4px 6px;text-align:center;word-break:keep-all;overflow-wrap:anywhere"><b style="font-size:' + (it.p.name.length > 14 ? 15 : 19) + 'px;line-height:1.25">' + esc(it.p.name) + '</b></div>' +
             '<div style="flex:0 0 22px;display:grid;place-items:center;border-top:' + b1 + ';font-size:12px;background:#fff">' + esc(comps.cas || '') + '</div></div>' +
@@ -20328,7 +20337,7 @@ self.addEventListener('fetch',e=>{
   // A4 맞추기 — 한 장을 절대 넘지 않게, 넘치면 차례로 줄임:
   //  ① 유해위험 문구 칸 최소 높이 → ② 적절한 보호구 칸 · 그림 → ③ 글자 크기(4%씩, 72%까지) → ④ 응급조치 문장 수(3→2→1) → ⑤ 글자 60%까지
   function fitA4(root){
-    var STEPS = [{ hmin: '0px' }, { ppe: '120px', ppei: '76px' }, { ppe: '106px', ppei: '68px' }, { ppe: '96px', ppei: '60px' }];
+    var STEPS = [{ k: 0.96 }, { k: 0.92 }, { ppe: '1', ppei: '92px' }, { k: 0.88 }, { ppe: '1', ppei: '80px' }, { ppe: '1', ppei: '68px' }, { ppe: '1', ppei: '60px' }];   // v21.71 글자를 조금 줄인 뒤 보호구 그림
     for(var k = 0.96; k >= 0.715; k -= 0.04) STEPS.push({ k: Math.round(k * 100) / 100 });
     STEPS.push({ trim: '2' }, { trim: '1' });
     for(var k2 = 0.68; k2 >= 0.595; k2 -= 0.04) STEPS.push({ k: Math.round(k2 * 100) / 100 });
@@ -20363,7 +20372,7 @@ self.addEventListener('fetch',e=>{
         while(over() && f > fs * 0.72){ f -= 0.5; c.style.fontSize = f + 'px'; }
         pdMin = Math.min(pdMin, f);
       });
-      pds.forEach(function(c){ c.style.fontSize = pdMin + 'px'; });   // 같은 줄 칸은 같은 글자 크기
+      pds.forEach(function(c){ c.style.fontSize = 'calc(' + pdMin + 'px * var(--k, 1))'; });   // 같은 줄 칸은 같은 글자 크기 · v21.72 일반 설명과 같이 --k 배율
       var boxes = [].slice.call(pg.querySelectorAll('[data-fit]'));
       var over = function(){ return boxes.some(function(b){ return b.scrollHeight > b.clientHeight + 1; }); };
       ['--k', '--hmin', '--ppe', '--ppei'].forEach(function(v){ pg.style.removeProperty(v); });
@@ -20377,6 +20386,23 @@ self.addEventListener('fetch',e=>{
         if(st.k){ pg.style.setProperty('--k', String(st.k)); cur.k = st.k; used.push('글자'); }
         if(st.trim){ pg.setAttribute('data-trim', st.trim); used.push('응급조치 문장'); }
       }
+      // v21.72 왼쪽 칸 이름: 오른쪽 설명이 한 줄이면 이름도 한 줄 (공급자 정보 등) · 두 줄 이상이면 두 줄
+      var lbFix = function(){ [].forEach.call(pg.querySelectorAll('br[data-lb]'), function(br){
+        var lab = br.closest('div'), cell = lab && lab.nextElementSibling; if(!cell) return;
+        var fs = parseFloat(getComputedStyle(cell).fontSize) || 14;
+        var rg = document.createRange(); rg.selectNodeContents(cell);   // 칸 높이가 아니라 글 자체 높이 (칸은 이름 높이만큼 늘어남)
+        br.style.display = rg.getBoundingClientRect().height < fs * 1.45 * 1.6 ? 'none' : '';
+      }); };
+      lbFix();
+      // v21.71 한 장에 다 들어가고 아래가 남으면 글자를 조금씩 키워 채움 (같은 간격 규칙 그대로 · 넘치면 한 단계 되돌림)
+      var gapH = function(){ var gp = pg.querySelector('[data-gap]'); return gp ? gp.getBoundingClientRect().height : 0; };
+      if(!over() && !pg.getAttribute('data-trim') && pg.querySelector('[data-gap]')){   // v21.72 줄였다가도 자리가 남으면 다시 키움
+        for(var kk = Math.round((cur.k + 0.02) * 100) / 100; kk <= 1.3; kk = Math.round((kk + 0.02) * 100) / 100){
+          pg.style.setProperty('--k', String(kk)); hArr(); lbFix();
+          if(over() || gapH() < 32){ pg.style.setProperty('--k', String(cur.k)); hArr(); lbFix(); break; }
+          cur.k = kk;
+        }
+      }
       var res = { hArr: hi, k: cur.k, over: over(), steps: used.filter(function(x, j){ return used.indexOf(x) === j; }), trim: pg.getAttribute('data-trim') || '' };
       pg.setAttribute('data-k', String(cur.k));
       if(res.over) pg.setAttribute('data-over', '1'); else pg.removeAttribute('data-over');
@@ -20389,12 +20415,14 @@ self.addEventListener('fetch',e=>{
     if(!w){ say('팝업이 막혀 있습니다 — 이 사이트의 팝업을 허용한 뒤 다시 누르세요', 'err'); return null; }
     w.document.open();
     w.document.write('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +
-      '<style>@page{size:A4;margin:0}html,body{margin:0;background:#E9E8E4}body{font-family:"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      '<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">' +
+      '<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/moonspam/NanumSquare@2.0/nanumsquare.css">' +
+      '<style>@page{size:A4;margin:0}html,body{margin:0;background:#E9E8E4}body{font-family:"Pretendard","Pretendard Variable","NanumSquare","나눔스퀘어","Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
       '.pg{width:794px;height:1123px;box-sizing:border-box;padding:32px;background:#fff;margin:16px auto;overflow:hidden;page-break-after:always;break-after:page}' +
       '.bar{position:sticky;top:0;display:flex;gap:8px;justify-content:center;padding:10px;background:#345C12}.bar button{min-height:40px;padding:0 18px;border:0;border-radius:4px;font:inherit;font-size:15px;font-weight:800;cursor:pointer}' +
       '@media print{html,body{background:#fff}.bar{display:none}.pg{margin:0}}</style></head><body>' +
       '<div class="bar"><button onclick="print()" style="background:#fff;color:#345C12">인쇄 · PDF 저장</button><button onclick="close()" style="background:#5A9E22;color:#fff">닫기</button></div>' + html +
-      '<script>' + fitA4.toString() + ';window.onload=function(){setTimeout(function(){fitA4(document);print()},400)}<\/script></body></html>');
+      '<script>' + fitA4.toString() + ';window.onload=function(){var go=function(){setTimeout(function(){fitA4(document);print()},300)};try{Promise.race([document.fonts.ready,new Promise(function(z){setTimeout(z,3000)})]).then(go)}catch(e){go()}}<\/script></body></html>');
     w.document.close();
     return w;
   }
@@ -20583,7 +20611,8 @@ self.addEventListener('fetch',e=>{
     document.getElementById('gd-save1').onclick = function(){ save(true); };
   }
 
-  window.BMGUIDE = { open: open, close: close, _render: { pageFull: pageFull, halfPages: halfPages, ppePages: ppePages, hList: hList, fitA4: fitA4 }, _cache: cache };
+  window.BMGUIDE = { open: open, close: close, _render: { pageFull: pageFull, halfPages: halfPages, ppePages: ppePages, hList: hList, fitA4: fitA4,
+    GHS: GHS, PD_FIX: PD_FIX, IMG: IMG, ghsOf: ghsOf, ppeItems: ppeItems, sentences: sentences }, _cache: cache };   // v21.73 MSDS 화면도 같은 글자
 })();
 </script>
 
@@ -20726,10 +20755,10 @@ self.addEventListener('fetch',e=>{
       ((showRows.length + showPend.length) ? '<div class="lg-tw"><table class="lg-tbl"><tr><th>부서</th><th>물질명</th><th>신규사용일</th><th>사용중단일</th><th>상태</th><th>출처</th><th></th></tr>' +
         showPend.map(function(w){
           var x = w.x, p = w.p;
-          return '<tr class="w"><td>' + esc(x.dept) + '</td><td style="font-weight:700">' + esc(x.name) + '</td>' +
+          return '<tr class="w" data-pr="' + esc(p.recordId) + '" data-side="' + x.side + '"><td>' + esc(x.dept) + '</td><td style="font-weight:700">' + esc(x.name) + (p.edited ? ' <span class="lg-tg w" title="관리자가 표에서 고친 보고서">고침</span>' : '') + '</td>' +
             '<td>' + (x.side === 'new' ? esc(x.date || '-') : esc(x.start || '')) + '</td><td style="font-weight:700">' + (x.side === 'stop' ? esc(x.date || '-') : '—') + '</td>' +
             '<td><span class="lg-tg w">반영 대기</span></td>' + (function(){ var t = '화학물질 보고서 · ' + (p.docNo || '') + ' · ' + x.dept + ' 제출 ' + String(p.submitted).slice(0, 10) + ' · ' + (x.side === 'new' ? '신규사용' : '사용중단') + ' · ' + planText(x) + (p.writer ? ' · ' + p.writer : ''); return '<td class="lg-sub lg-src" title="' + esc(t) + '"><b style="color:#45423D">화학물질 보고서</b>' + esc(t.slice(8)) + '</td>'; })() +
-            '<td style="white-space:nowrap"><button type="button" class="lg-btn s" data-view="' + esc(p.recordId) + '" title="부서가 작성한 보고서 그대로 보기">보고서 보기</button> <button type="button" class="lg-btn p s" data-ok="' + esc(p.recordId) + '">승인</button> <button type="button" class="lg-btn r s" data-rj="' + esc(p.recordId) + '">반려</button> <button type="button" class="lg-btn s" data-skip="' + esc(p.recordId) + '" title="대장과 관계없는 보고서 — 대장은 그대로 두고 목록에서 뺌">제외</button></td></tr>';
+            '<td style="white-space:nowrap"><button type="button" class="lg-btn s" data-view="' + esc(p.recordId) + '" title="부서가 작성한 보고서 그대로 보기">보고서 보기</button> <button type="button" class="lg-btn p s" data-ok="' + esc(p.recordId) + '">승인</button> <button type="button" class="lg-btn r s" data-rj="' + esc(p.recordId) + '">반려</button> <button type="button" class="lg-btn s" data-skip="' + esc(p.recordId) + '" title="대장과 관계없는 보고서 — 대장은 그대로 두고 목록에서 뺌">제외</button> <button type="button" class="lg-btn s" data-pedit="1" title="보고서의 부서 · 물질명 · 날짜를 표에서 바로 고침 (보고서 보기 · PDF에도 반영)">고치기</button></td></tr>';
         }).join('') +
         (function(){
           // v21.18 같은 물질(이름)을 여러 부서 · 여러 줄이 쓰면 한 줄로 접어 둠 → 물질명을 누르면 부서별 줄이 펼쳐짐
@@ -20782,7 +20811,53 @@ self.addEventListener('fetch',e=>{
     b.querySelectorAll('[data-rj]').forEach(function(x){ x.onclick = function(){ decide('ledger.reject', x.getAttribute('data-rj')); }; });
     b.querySelectorAll('[data-skip]').forEach(function(x){ x.onclick = function(){ decide('ledger.skip', x.getAttribute('data-skip')); }; });
     b.querySelectorAll('[data-hist]').forEach(function(x){ x.onclick = function(){ histDlg(x.getAttribute('data-hist')); }; });
-    b.querySelectorAll('[data-edit]').forEach(function(x){ x.onclick = function(){ editDlg(x.getAttribute('data-edit')); }; });
+    // v21.70 표에서 바로 고치기 — 대장 줄은 대장에, 반영 대기는 보고서 기록에 저장 (보고서 보기 · PDF · 승인에 그대로)
+    b.querySelectorAll('[data-edit]').forEach(function(x){ x.onclick = function(){
+      var id = x.getAttribute('data-edit'), o = rowById(id), tr = x.closest('tr'); if(!o || !tr) return;
+      inlineEdit(tr, { dept: o.dept, name: o.name, start: o.start, stop: o.stop }, ['dept', 'name', 'start', 'stop'], function(v){ return post('ledger.edit', { id: id, dept: v.dept, name: v.name, sup: o.sup, start: v.start, stop: v.stop }); }, function(){ editDlg(id); });
+    }; });
+    b.querySelectorAll('[data-pedit]').forEach(function(x){ x.onclick = function(){
+      var tr = x.closest('tr'), rid = tr.getAttribute('data-pr'), side = tr.getAttribute('data-side');
+      var pd = (st.data.pending || []).filter(function(p){ return p.recordId === rid; })[0], sx = pd && pd.sides.filter(function(y){ return y.side === side; })[0];
+      if(!sx) return;
+      var keys = side === 'stop' ? ['dept', 'name', 'start', 'stop'] : ['dept', 'name', 'start'];
+      inlineEdit(tr, { dept: sx.dept, name: sx.name, start: side === 'stop' ? (sx.start || '') : sx.date, stop: side === 'stop' ? sx.date : '' }, keys, async function(v){
+        var x2 = await post('ledger.editReport', { recordId: rid, side: side, dept: v.dept, name: v.name, date: side === 'stop' ? v.stop : v.start, start: side === 'stop' ? v.start : undefined });
+        if(x2 && x2.success && !x2.same){   // 이 PC에 있는 보고서 사본도 같게
+          try{ var all = JSON.parse(localStorage.getItem('bm_chem_records') || '[]'), r = all.filter(function(q){ return q.recordId === rid; })[0];
+            if(r){ var P = side === 'new' ? 'new' : 'stop'; r[P + 'Dept'] = v.dept; r[P + 'Product'] = v.name; r[P + 'Date'] = side === 'stop' ? v.stop : v.start;
+              if(side === 'stop'){ r.newDate = v.start; r.newDateSet = true; r.newDept = v.dept; if(!r.newProduct) r.newProduct = v.name; }
+              if(!(r.isNew && r.isStop) || side === 'new'){ r.dept = v.dept; r.product = v.name; r.date = side === 'stop' ? v.stop : v.start; }
+              r.adminEdited = true; localStorage.setItem('bm_chem_records', JSON.stringify(all)); } }catch(_){}
+        }
+        return x2;
+      });
+    }; });
+  }
+  function inlineEdit(tr, vals, keys, saveFn, more){
+    var col = { dept: 0, name: 1, start: 2, stop: 3 }, lab = { dept: '부서', name: '물질명', start: '신규사용일', stop: '사용중단일' }, tds = tr.children;
+    keys.forEach(function(k){
+      var date = k === 'start' || k === 'stop';
+      tds[col[k]].innerHTML = '<input class="fc" data-ik="' + k + '" type="' + (date ? 'date' : 'text') + '" value="' + esc(vals[k] || '') + '" aria-label="' + lab[k] + '" style="min-height:34px;width:100%;min-width:' + (date ? 135 : 110) + 'px">';
+    });
+    var last = tds[tds.length - 1];
+    last.innerHTML = '<button type="button" class="lg-btn p s" data-isave>저장</button> <button type="button" class="lg-btn s" data-ix>취소</button>' + (more ? ' <button type="button" class="lg-btn s" data-imore title="업체까지 고치거나 줄 지우기">자세히</button>' : '');
+    tr.style.background = '#FFF8E6';
+    last.querySelector('[data-ix]').onclick = function(){ render(); };
+    if(more) last.querySelector('[data-imore]').onclick = more;
+    var doSave = async function(){
+      var btn = last.querySelector('[data-isave]'), v = {};
+      tr.querySelectorAll('[data-ik]').forEach(function(i){ v[i.getAttribute('data-ik')] = i.value.trim(); });
+      if(!v.dept || !v.name){ say('부서와 물질명을 적어 주세요', 'err'); return; }
+      btn.disabled = true;
+      var x = await saveFn(v);
+      if(!x || !x.success){ btn.disabled = false; say(oldSrv(x || {}), 'err'); return; }
+      say(x.same ? '바뀐 내용이 없습니다' : '저장했습니다 — 보고서 보기 · PDF · 출력물에도 고친 값으로 나옵니다', 'ok');
+      open();
+    };
+    last.querySelector('[data-isave]').onclick = doSave;
+    tr.querySelectorAll('[data-ik]').forEach(function(i){ i.onkeydown = function(e){ if(e.key === 'Enter') doSave(); if(e.key === 'Escape') render(); }; });
+    var f0 = tr.querySelector('[data-ik]'); if(f0) f0.focus();
   }
 
   /* ── 창 ── */
@@ -20801,15 +20876,18 @@ self.addEventListener('fetch',e=>{
   /* ── 부서가 작성한 보고서 보기 (관리자 → 화학물질 보고서 검토의 [보기]와 같은 화면) ── */
   async function viewReport(rid){
     var rec = null;
-    try{ rec = JSON.parse(localStorage.getItem('bm_chem_records') || '[]').find(function(r){ return r.recordId === rid; }); }catch(_){}
-    if(!rec){
-      try{
-        var r = await readGitHubJSON('records/chem_records.json');
-        var list = Array.isArray(r.data) ? r.data : ((r.data && r.data.records) || []);
-        rec = list.find(function(x){ return x.recordId === rid; });
-      }catch(_){}
-    }
+    try{ var lr = await post('ledger.report', { recordId: rid }); if(lr && lr.success && lr.data) rec = lr.data; }catch(_){}   // v21.70 서버의 지금 기록 (표에서 고친 값)
+    if(!rec) try{   // 서버 기록 파일 → 없으면 이 PC 사본
+      var r = await readGitHubJSON('records/chem_records.json');
+      var list = Array.isArray(r.data) ? r.data : ((r.data && r.data.records) || []);
+      rec = list.find(function(x){ return x.recordId === rid; }) || null;
+    }catch(_){}
+    if(!rec){ try{ rec = JSON.parse(localStorage.getItem('bm_chem_records') || '[]').find(function(r){ return r.recordId === rid; }); }catch(_){} }
     if(!rec || typeof viewChemRecord !== 'function'){ say('보고서를 불러오지 못했습니다 — 화학물질 보고서 검토에서 찾아 보세요', 'err'); return; }
+    // v21.69 중단 보고서: 반영 대기 계획의 대장 줄 신규사용일 · 업체를 보기에 넘김
+    try{ var pd = (st.data && st.data.pending || []).filter(function(p){ return p.recordId === rid; })[0], sx = pd && pd.sides.filter(function(x){ return x.side === 'stop'; })[0];
+      var lr = sx && sx.rowId ? (st.data.rows || []).filter(function(o){ return o.id === sx.rowId; })[0] : null;
+      if(sx) window._chemStopHint = { start: sx.start || (lr && lr.start) || '', sup: (lr && lr.sup) || '' }; }catch(_){}
     window._chemCurrentFiltered = [rec];
     viewChemRecord(0);
   }
@@ -21412,7 +21490,7 @@ var CRA = (function(){
     return { product: it.product, dept: it.dept, proc: it.proc, date: it.date || today(), by: '보건관리자', src: it.src || '직접 평가', usage: it.usage || '',
       e: b.e.v, s: b.s.v, risk: b.r, grade: b.g.name + (b.g.bad ? '(허용 불가)' : ''), after: a.r,
       comps: it.comps, vent: it.vent, now: it.now, plan: it.plan, key: it.key || '', deptAll: !!it.deptAll, deptManual: !it.deptAll, aiGuess: !!it.aiGuess, due: it.due, done: it.done, owner: it.owner, qty: it.qty, temp: it.temp, amt: it.amt, qtySrc: it.qtySrc || '', qtyManual: !!it.qtyManual,
-      ovWhy: it.ovWhy || '', measLog: it.measLog || [], scores: it.comps.map(function(c){ var s = csO(it, c), x = csO(it, c, true); return [s.e.v, s.s.v, s.r, x.e.v, x.s.v, x.r]; }) };
+      ovWhy: it.ovWhy || '', measLog: it.measLog || [], ppe8: it.ppe8 || '', scores: it.comps.map(function(c){ var s = csO(it, c), x = csO(it, c, true); return [s.e.v, s.s.v, s.r, x.e.v, x.s.v, x.r]; }) };
   }
   // AI MSDS 검토 결과(draft) → 성분 칸
   var WATER = /^\s*7732-18-5\s*$/;
@@ -21491,7 +21569,7 @@ var CRA = (function(){
   function itemOf(row){
     var d = row.data || {};
     return { product: row.product, dept: row.dept, key: d.key || '', deptAll: 'deptAll' in d ? !!d.deptAll : !d.deptManual, deptManual: !!d.deptManual, proc: row.proc, usage: d.usage || '', src: row.src, date: row.date, vent: +d.vent || 0, now: normM(d.now), plan: normM(d.plan), due: d.due || '', done: d.done || '', owner: d.owner || '보건관리자',
-      qty: +d.qty || 1, temp: d.temp || 25, amt: d.amt || '', qtySrc: d.qtySrc || '', qtyManual: !!d.qtyManual, ovWhy: d.ovWhy || '', measLog: Array.isArray(d.measLog) ? d.measLog : [], comps: JSON.parse(JSON.stringify(d.comps || [])) };
+      qty: +d.qty || 1, temp: d.temp || 25, amt: d.amt || '', qtySrc: d.qtySrc || '', qtyManual: !!d.qtyManual, ovWhy: d.ovWhy || '', measLog: Array.isArray(d.measLog) ? d.measLog : [], ppe8: d.ppe8 || '', comps: JSON.parse(JSON.stringify(d.comps || [])) };
   }
 
   /* ── v21.41 작업환경측정 결과 → 노출수준(방법2) ──
@@ -21901,7 +21979,7 @@ var CRA = (function(){
         '<div class="cra-row"><button type="button" class="cra-btn s" id="cra-addc">+ 성분 추가</button>' + (it.comps.length ? '<button type="button" class="cra-btn s" id="cra-delc">마지막 성분 빼기</button>' : '') +
         '<span class="cra-sub">측정치는 노출기준과 같은 단위로 넣습니다. [작업환경측정] 탭에 올린 결과표에 같은 부서 · 같은 물질이 있으면 자동으로 들어갑니다. 측정치가 있으면 측정치로, 없으면 하루취급량 × 휘발성(비산성)으로 노출수준을 정합니다.</span></div></div>' +
       '<div class="cra-box"><h3><span class="k">3</span>현재 안전보건조치 · 밀폐 · 환기상태</h3>' + ventBox(it, 'cra-vent') +
-        '<div class="cra-mz"><div class="g">국소배기장치</div>' + MEAS.lev.map(function(m){ return ck(m, 'now'); }).join('') + '<div class="g">관리 · 교육 · 표지</div>' + MEAS.mgmt.map(function(m){ return ck(m, 'now'); }).join('') + chkNote(msdsChk(it.product)) + '<div class="g">보호구</div>' + MEAS.ppe.map(function(m){ return ck(m, 'now'); }).join('') +
+        '<div class="cra-mz"><div class="g">국소배기장치</div>' + MEAS.lev.map(function(m){ return ck(m, 'now'); }).join('') + '<div class="g">관리 · 교육 · 표지</div>' + MEAS.mgmt.map(function(m){ return ck(m, 'now'); }).join('') + chkNote(msdsChk(it.product)) + '<div class="g">보호구</div>' + '<div class="cra-sub" id="cra-ppe8" style="margin:0 0 6px">' + (it.ppe8 ? 'MSDS 8번 개인보호구: <b>' + esc(it.ppe8) + '</b>' : '') + '</div>' + MEAS.ppe.map(function(m){ return ck(m, 'now'); }).join('') +
           (function(){ var c = it.now.filter(function(m){ return ALLM().indexOf(m) < 0; }); return c.length ? '<div class="g">직접 입력</div>' + c.map(function(m){ return ck(m, 'now'); }).join('') : ''; })() + '</div>' +
         '<div class="cra-row"><input class="cra-in" id="cra-now-in" placeholder="목록에 없는 현재 조치 직접 입력 (예: 내화학 장갑 착용 지도)" aria-label="현재 조치 직접 입력" style="flex:1 1 320px"><button type="button" class="cra-btn s" id="cra-now-add">+ 추가</button></div></div>' +
       (it.comps.length ? '<div class="cra-box"><h3><span class="k">4</span>현재 위험성 ' + chip(b) + '</h3>' + scoreCards(it) + '</div>' +
@@ -21915,6 +21993,8 @@ var CRA = (function(){
         (rowOf(it.product, it.key) ? '<button type="button" class="cra-btn" id="cra-del">평가 삭제</button>' : '') + '<button type="button" class="cra-btn p" id="cra-save">평가 저장</button></div></div>' : '');
     $('cra-qty').value = String(it.qty || 1);
     bindDetail(it);
+    // v21.73 저장된 평가에 MSDS 8번 보호구가 없으면 관리요령에서 읽어 둔 것을 보여 줌 (착용 조건 포함)
+    if(!it.ppe8 && window.BMPPE) BMPPE.guide(it.product).then(function(g){ var el = $('cra-ppe8'); var l = g && g.ppe ? BMPPE.labels(g.ppe) : ''; if(el && l && st.it === it){ el.innerHTML = 'MSDS 8번 개인보호구 (관리요령에서): <b>' + esc(l) + '</b>'; it.ppe8 = l; } });
   }
   function bindDetail(it){
     var re = function(){ drawDetail(); };
@@ -22628,6 +22708,7 @@ var CRA = (function(){
     if(!e.comps || e.comps.length !== comps.length) e.comps = comps;
     else e.comps.forEach(function(c, i){ c.comp = comps[i].comp; c.cas = comps[i].cas; c.pct = comps[i].pct; });   // 성분명 · CAS · 함유량은 위 성분 표 값
     var it = { product: p.name || '', dept: (draft.departments || []).join(','), key: '', deptAll: true, proc: e.proc, usage: p.usage || '', vent: e.vent, now: e.now, plan: e.plan || [], due: e.due, done: e.done, owner: e.owner, qty: e.qty, temp: e.temp, amt: e.amt, qtyManual: !!e.qtyManual, comps: e.comps, src: 'AI MSDS 검토' };
+    it.ppe8 = window.BMPPE && draft.ppe ? BMPPE.labels(draft.ppe) : '';   // v21.73 MSDS 8번 개인보호구 (착용 조건 포함)
     if(!e.qtyManual){ applyQty(it); e.qty = it.qty; e.amt = it.amt; }
     applyMeas(it);
     it.chk = chkOf((draft.components || []).filter(function(c){ return c.name; }).map(function(c){ return { we: c.we, hc: c.hc }; }));
@@ -24314,6 +24395,244 @@ window.BMEDIT = (function(){
     };
   }
   return { edu: edu, ppe: ppe, chem: chem, redraw: redraw, done: done, cancel: cancel, isFor: isFor, keepSig: keepSig, keepMsds: keepMsds, _cur: function(){ return cur; } };
+})();
+
+</script>
+<script>
+/* v21.69 사용중단 보고서 [보고서 보기]: 신규사용 칸을 대장 · 지난 신규사용 보고서 · MSDS 목록으로 채워 보여 줌
+   (v21.68 전에 낸 중단 보고서는 신규사용일에 제출한 날이 들어가 있었음 → 대장의 신규사용일로 바로잡아 보여 줌 · 저장된 기록은 그대로) */
+(function(){
+  var nn = function(s){ return String(s || '').replace(/\([^)]*\)|\[[^\]]*\]/g, '').replace(/[\s·.,_\-]/g, '').toLowerCase(); };
+  var kst = function(iso){ var t = Date.parse(iso || ''); return isNaN(t) ? String(iso || '').slice(0, 10) : new Date(t + 9 * 3600e3).toISOString().slice(0, 10); };
+  var same = function(a, b){ try{ return typeof bmSameDept === 'function' ? bmSameDept(a, b) : String(a).trim() === String(b).trim(); }catch(_){ return a === b; } };
+  window.bmStopView = function(rec, hint){
+    if(!rec || !rec.isStop || rec.isNew) return rec;
+    var r = Object.assign({}, rec), name = rec.stopProduct || rec.product || '', dept = rec.stopDept || rec.dept || '';
+    var prev = null;
+    try{ prev = JSON.parse(localStorage.getItem('bm_chem_records') || '[]').filter(function(x){ return x && x.isNew && x.recordId !== rec.recordId && nn(x.newProduct) === nn(name) && same(x.newDept, dept); }).pop() || null; }catch(_){}
+    var pm = {}; try{ pm = productMap || {}; }catch(_){}
+    var p = pm[name] || Object.keys(pm).map(function(k){ return pm[k]; }).filter(function(q){ return nn(q.name) === nn(name); })[0] || null;
+    var comps = p ? (p.components || []).filter(function(c){ return c.compName || c.casNumber; }).map(function(c){ return String(c.compName || '').trim() + (c.casNumber ? '(' + String(c.casNumber).trim() + ')' : ''); }).join(', ') : '';
+    var auto = function(d){ return !d || d === rec.docDate || d === kst(rec.submitted) || d === String(rec.submitted || '').slice(0, 10); };
+    r.newDate = rec.newDateSet ? (rec.newDate || '') : ((hint && hint.start) || (prev && prev.newDate) || (auto(rec.newDate) ? '' : rec.newDate));   // v21.70 관리자가 고친 신규사용일 우선
+    r.newProduct = (prev && prev.newProduct) || name;
+    r.newDept = dept;
+    r.newMats = (prev && prev.newMats) || comps || rec.newMats || rec.stopMats || '';
+    r.newSups = (prev && prev.newSups) || rec.newSups || rec.stopSups || (hint && hint.sup) || (p && p.manufacturer) || '';
+    r.newVolume = rec.newVolume || (prev && prev.newVolume) || '';
+    r.newLocation = rec.newLocation || (prev && prev.newLocation) || '';
+    r.newPurpose = rec.newPurpose || (prev && prev.newPurpose) || (p && p.usage) || '';
+    r.newMsds = rec.newMsds || (prev && prev.newMsds) || (p && p.pdfUrl ? '예' : '');
+    r.newWriter = rec.newWriter || (prev && prev.newWriter) || '';
+    r.newSig = rec.newSig || (prev && prev.newSig) || '';
+    // 중단 칸 빈 곳도 같은 자료로
+    r.stopMats = rec.stopMats || comps || r.newMats;
+    r.stopSups = rec.stopSups || r.newSups;
+    r.stopVolume = rec.stopVolume || r.newVolume;
+    r.stopLocation = rec.stopLocation || r.newLocation;
+    r.stopPurpose = rec.stopPurpose || r.newPurpose;
+    return r;
+  };
+  // 보기 함수 앞에서: 대장 신규사용일을 서버에서 받아(관리자 · 부서 모두) 채워 보여 줌 — 힌트가 있으면 그대로
+  var v0 = window.viewChemRecord;
+  if(typeof v0 === 'function'){
+    window.viewChemRecord = async function(idx){
+      var list = window._chemCurrentFiltered || [], rec = list[idx], hint = window._chemStopHint || null;
+      window._chemStopHint = null;
+      if(rec && rec.isStop && !rec.isNew){
+        if(!hint || !hint.start){
+          try{
+            var x = await Promise.race([BMAUTH.post('ledger.info', { name: rec.stopProduct || rec.product, dept: rec.stopDept || rec.dept }), new Promise(function(z){ setTimeout(function(){ z(null); }, 4000); })]);
+            if(x && x.success && (x.start || x.sup)) hint = { start: x.start || (hint && hint.start) || '', sup: x.sup || (hint && hint.sup) || '' };
+          }catch(_){}
+        }
+        list = list.slice(); list[idx] = window.bmStopView(rec, hint); window._chemCurrentFiltered = list;
+      }
+      return v0.apply(this, [idx]);
+    };
+  }
+})();
+/* v21.70 화학물질 보고서 PDF · 인쇄를 지금 기록(관리자가 고친 값 포함)으로 다시 만듦
+   · 보고서 보기 창에 [PDF 보기 · 인쇄] [PDF 내려받기]
+   · 화학물질 보고서 검토의 PDF 보기 · 내려받기도 같은 방식 (제출 때 저장한 PDF는 고친 내용이 없어서) — 만들기 실패하면 예전 PDF */
+(function(){
+  var fname = function(rec){
+    var tag = (rec.isNew && rec.isStop) ? '신규+중단' : (rec.isNew ? '신규' : '중단');
+    var dept = rec.isNew ? rec.newDept : rec.stopDept, prod = rec.isNew ? rec.newProduct : rec.stopProduct, date = rec.isNew ? rec.newDate : rec.stopDate;
+    return ('유해화학물질보고서_' + tag + '_' + (dept || rec.dept || '') + '_' + (prod || rec.product || '') + '_' + (date || rec.docDate || '') + '.pdf').replace(/\s+/g, '');
+  };
+  var lastModal = function(){ var ms = [].filter.call(document.querySelectorAll('body > div'), function(d){ return /position:\s*fixed/.test(d.getAttribute('style') || '') && /유해화학물질 신규/.test(d.textContent); }); return ms[ms.length - 1] || null; };
+  async function pdfOf(modal){
+    var box = modal.firstElementChild;
+    var html = [].filter.call(box.children, function(c){ return c.tagName !== 'BUTTON' && !c.classList.contains('bm-rv-bar'); }).map(function(c){ return c.outerHTML; }).join('');
+    var area = document.getElementById('pdf-area');
+    area.innerHTML = '<div style="width:780px;background:#fff">' + html + '</div>';
+    await new Promise(function(z){ setTimeout(z, 300); });
+    try{
+      var cv = await html2canvas(area.firstElementChild, { scale: 2, useCORS: true, allowTaint: true, logging: false, windowWidth: 780 });
+      var pdf = new window.jspdf.jsPDF('p', 'mm', 'a4'), pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
+      if(typeof pdfRenderPagesProtected === 'function') await pdfRenderPagesProtected(area, cv, pdf, pw, ph, 2, false);
+      else pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, Math.min(ph, cv.height * pw / cv.width));
+      return pdf.output('blob');
+    } finally { area.innerHTML = ''; }
+  }
+  var save = function(blob, name){ var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.parentNode.removeChild(a); setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1500); };
+  window.bmChemPdf = async function(rec, mode){
+    window._chemCurrentFiltered = [rec];
+    await window.viewChemRecord(0);
+    var m = lastModal(); if(!m) throw new Error('보고서를 그리지 못했습니다');
+    if(mode !== 'keep') m.style.visibility = 'hidden';
+    try{ var blob = await pdfOf(m); var name = fname(rec);
+      if(mode === 'download') save(blob, name); else if(typeof showPdfModal === 'function') showPdfModal(blob, name); else save(blob, name);
+      return blob;
+    } finally { if(mode !== 'keep') m.parentNode && m.parentNode.removeChild(m); }
+  };
+  // 보고서 보기 창에 버튼
+  var v1 = window.viewChemRecord;
+  if(typeof v1 === 'function'){
+    window.viewChemRecord = async function(idx){
+      var rec = (window._chemCurrentFiltered || [])[idx];
+      var out = await v1.apply(this, [idx]);
+      var m = lastModal(), rec2 = (window._chemCurrentFiltered || [])[idx] || rec;
+      if(m && rec2 && !m.querySelector('.bm-rv-bar')){
+        var bar = document.createElement('div'); bar.className = 'bm-rv-bar';
+        bar.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:10px 56px 0 14px';
+        bar.innerHTML = (rec2.adminEdited ? '<span style="margin-right:auto;font-size:12.5px;color:#6E4A00;align-self:center">관리자가 고친 내용으로 보입니다' + (rec2.editLog && rec2.editLog.length ? ' (' + String(rec2.editLog[rec2.editLog.length - 1].at || '').slice(0, 16).replace('T', ' ') + ')' : '') + '</span>' : '') +
+          '<button type="button" data-rvp style="min-height:34px;padding:0 12px;border:1px solid #C6C3BB;border-radius:4px;background:#fff;font:inherit;font-weight:700;cursor:pointer">PDF 보기 · 인쇄</button>' +
+          '<button type="button" data-rvd style="min-height:34px;padding:0 12px;border:1px solid #3F7518;border-radius:4px;background:#3F7518;color:#fff;font:inherit;font-weight:700;cursor:pointer">PDF 내려받기</button>';
+        m.firstElementChild.insertBefore(bar, m.firstElementChild.firstChild.nextSibling);
+        var go = function(mode, btn){ return async function(){ btn.disabled = true; try{ var b = await pdfOf(m); if(mode === 'download') save(b, fname(rec2)); else if(typeof showPdfModal === 'function') showPdfModal(b, fname(rec2)); else save(b, fname(rec2)); }catch(e){ try{ toast('PDF를 만들지 못했습니다: ' + e.message, 'err'); }catch(_){} } btn.disabled = false; }; };
+        var bp = bar.querySelector('[data-rvp]'), bd = bar.querySelector('[data-rvd]');
+        bp.onclick = go('view', bp); bd.onclick = go('download', bd);
+      }
+      return out;
+    };
+  }
+  // 화학물질 보고서 검토: PDF 보기 · 내려받기도 지금 기록으로
+  ['openChemPdfFromAdmin', 'downloadChemPdfFromAdmin'].forEach(function(fn){
+    var old = window[fn]; if(typeof old !== 'function') return;
+    window[fn] = async function(idx){
+      var rec = (window._chemCurrentFiltered || [])[idx], list = window._chemCurrentFiltered;
+      if(!rec) return old.apply(this, arguments);
+      try{ try{ toast('지금 기록으로 PDF를 만드는 중…', 'info'); }catch(_){} await window.bmChemPdf(rec, fn === 'downloadChemPdfFromAdmin' ? 'download' : 'view'); }
+      catch(e){ window._chemCurrentFiltered = list; return old.apply(this, [idx]); }
+      finally { window._chemCurrentFiltered = list; }
+    };
+  });
+})();
+
+</script>
+<script>
+/* v21.73 개인보호구 표시 공통 — 관리요령 · MSDS 화면 · AI MSDS 검토 · 위험성평가가 같은 글자로
+   서버(guidePpe_)가 MSDS 8번 문구에서 읽은 착용 조건: '' 항상 · '노출시' · '필요시' → "(노출시) 방독마스크" */
+window.BMPPE = (function(){
+  var esc = function(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  function list(ppe){
+    if(!ppe) return [];
+    var c = ppe.cond || {}, out = [];
+    if(ppe.resp) out.push({ k: 'resp', name: ppe.resp === 'dust' ? '방진마스크' : '방독마스크', cond: c.resp || '' });
+    if(ppe.eye) out.push({ k: 'eye', name: '보안경', cond: c.eye || '' });
+    if(ppe.hand) out.push({ k: 'hand', name: '보호장갑', cond: c.hand || '' });
+    if(ppe.body) out.push({ k: 'body', name: '보호의', cond: c.body || '' });
+    out.forEach(function(x){ x.label = (x.cond ? '(' + x.cond + ') ' : '') + x.name; });
+    return out;
+  }
+  function labels(ppe){ return list(ppe).map(function(x){ return x.label; }).join(' · '); }
+  function ambigHtml(ppe){
+    var am = (ppe && ppe.ambig) || [];
+    return am.length ? '<div style="color:#8A5A00;font-size:12.5px;margin-top:3px">애매한 8번 문구 ' + am.length + '건 (보건관리자가 규칙을 정하면 그대로 따름): ' +
+      am.map(function(a){ return '<span title="' + esc(a.text) + '">' + esc(a.part) + ' — ' + esc(a.why) + ' → 지금 ' + esc(a.picked) + '</span>'; }).join(' · ') + '</div>' : '';
+  }
+  function html(ppe){ var l = labels(ppe); return (l ? esc(l) : '<span style="color:#888">8번에서 읽은 보호구 없음</span>') + ambigHtml(ppe); }
+  var cache = {};   // 20초만 (관리요령을 다시 읽거나 고치면 바로 따라감)
+  /* v21.78 모든 물질의 보호구 · 응급처치(가벼운 자료)를 앱을 열 때 한 번 받아 브라우저에 둠 → MSDS 화면이 그림문자와 같이 바로 그림
+     (이 PC에 저장해 두었다가 다음에 열 때 바로 쓰고, 뒤에서 새로 받아 바꿈 · 개인정보 없음) */
+  var LK = 'bm_guide_lite', lite = { at: 0, data: {} };
+  try{ var sv = JSON.parse(localStorage.getItem(LK) || 'null'); if(sv && sv.data) lite = sv; }catch(_){}
+  var saveLite = function(){ try{ localStorage.setItem(LK, JSON.stringify(lite)); }catch(_){} };
+  var liteBusy = null;
+  function loadLite(force){
+    if(liteBusy) return liteBusy;
+    if(!force && lite.at && Date.now() - lite.at < 10 * 60 * 1000) return Promise.resolve(lite.data);
+    liteBusy = (async function(){
+      try{ var r = window.BMAUTH ? await BMAUTH.post('guide.lite', {}) : null; if(r && r.success && r.data){ lite = { at: Date.now(), data: r.data }; saveLite(); } }catch(_){}
+      liteBusy = null; return lite.data;
+    })();
+    return liteBusy;
+  }
+  function peek(name){ return (lite.data && lite.data[name]) || null; }
+  async function guide(name){
+    var c = cache[name]; if(c && Date.now() - c.t < 20000) return c.v;
+    var v = null;
+    try{ var r = window.BMAUTH ? await BMAUTH.post('guide.get', { names: [name] }) : null; v = (r && r.success && r.data && r.data[name]) || null; }catch(_){}
+    cache[name] = { t: Date.now(), v: v };
+    if(v){ lite.data[name] = { ppe: v.ppe, aid: v.aid }; saveLite(); }   // 받은 것으로 가벼운 자료도 고침
+    return v;
+  }
+  var kick = function(){ setTimeout(function(){ loadLite(false); }, 800); };
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', kick); else kick();
+  return { list: list, labels: labels, html: html, ambigHtml: ambigHtml, guide: guide, peek: peek, loadLite: loadLite, _cache: cache, _lite: function(){ return lite; } };
+})();
+
+/* v21.73 MSDS 상세 화면을 관리요령과 같은 글자로
+   · 경고표지 및 관리대상 → 경고문자 및 문구(그림문자 · 이름 · 관리요령 문구) + 보호구 그림과 문자(착용 조건 포함)
+   · 관리대상물질 · 특별관리대상 · 작업환경측정 · 건강진단 → 구성성분 및 관리정보로 옮김
+   · 응급처치 요령: 관리요령 자료가 있으면 눈 · 피부 · 흡입 · 섭취 (관리요령과 같은 문장) */
+(function(){
+  var sd0 = window.showDetail;
+  if(typeof sd0 !== 'function') return;
+  var esc = function(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  function R(){ return (window.BMGUIDE && BMGUIDE._render) || {}; }
+  window.showDetail = function(name){
+    var out = sd0.apply(this, arguments);
+    try{ shape(name); }catch(e){ console.warn('[v21.73 상세]', e); }
+    return out;
+  };
+  function shape(name){
+    var con = document.getElementById('detailContent'); if(!con) return;
+    var p = (typeof productMap !== 'undefined' && productMap[name]) || null; if(!p) return;
+    var r = R(), heads = [].slice.call(con.querySelectorAll('h4.ms-h3'));
+    var hWarn = heads[0], warn = con.querySelector('.ms-warn'), mbs = con.querySelector('.ms-mbs'), hComp = heads.filter(function(h){ return /구성성분/.test(h.textContent); })[0];
+    // v21.75 관리대상 · 특별관리 · 측정 · 건강진단 칸은 지움 → 구성성분 표의 열로 합침
+    if(mbs) mbs.parentNode.removeChild(mbs);
+    // 경고문자 및 문구: 그림문자 아래 이름 · 관리요령 문구
+    if(warn && r.ghsOf && r.PD_FIX){
+      warn.querySelectorAll('.ms-pgm').forEach(function(f){
+        var cap = f.querySelector('figcaption'); if(!cap) return;
+        var code = r.ghsOf(cap.textContent), nm = code && r.GHS ? r.GHS[code] : '';
+        if(nm) cap.textContent = nm;
+        // v21.76 화면에는 그림문자 이름만 (세부설명은 관리요령 출력물에만)
+      });
+      if(hWarn && !hWarn.querySelector('.ms-sub')){ var sb = document.createElement('small'); sb.className = 'ms-sub'; sb.style.cssText = 'font-size:12.5px;font-weight:600;color:#5A5650;margin-left:6px'; sb.textContent = '경고문자 및 문구 · 보호구 그림과 문자'; hWarn.insertBefore(sb, hWarn.querySelector('.ms-sw')); }
+    }
+    // 보호구 그림과 문자 · 응급처치 요령: 관리요령 자료(서버에 읽어 둔 것)
+    // v21.75 보호구는 경고표지 칸 안, 그림문자 오른쪽 빈자리에
+    var box = document.createElement('div'); box.className = 'ms-ppe'; box.style.cssText = 'flex:1 1 320px;min-width:0;align-self:stretch;display:flex;flex-direction:column;justify-content:center;border-left:1px solid #E4E2DC;padding-left:18px';
+    if(warn) warn.appendChild(box);
+    var shown = '';
+    var render = function(g){
+      if(!document.body.contains(box)) return;
+      var sig = JSON.stringify(g ? [g.ppe, g.aid] : null); if(sig === shown) return; shown = sig;
+      var items = g && r.ppeItems ? r.ppeItems(g) : [];
+      box.innerHTML = '<div style="font-size:13px;font-weight:800;color:#3F7518;margin-bottom:6px">보호구</div>' +
+        (items.length ? '<div style="display:flex;gap:14px;flex-wrap:wrap">' + items.map(function(q){ return '<figure style="margin:0;display:flex;flex-direction:column;align-items:center;gap:4px;width:124px"><img src="' + q.img + '" alt="' + esc(q.name) + '" style="width:64px;height:64px;border-radius:50%"><figcaption style="font-size:12.5px;text-align:center;line-height:1.3">' + esc(q.label || q.name) + '</figcaption></figure>'; }).join('') + '</div>' + (window.BMPPE.ambigHtml((g && g.ppe) || null))
+          : '<div style="font-size:12.5px;color:#888">관리요령을 아직 읽지 않았습니다 — [관리요령 출력]을 한 번 누르면 MSDS 8번을 읽어 여기에도 보입니다</div>');
+      if(g && g.aid && r.sentences){
+        var AID = [['eye', '눈'], ['skin', '피부'], ['inhal', '흡입'], ['ingest', '섭취']].filter(function(a){ return g.aid[a[0]]; });
+        if(AID.length){
+          var hEm = [].filter.call(con.querySelectorAll('h4.ms-h3'), function(h){ return /응급/.test(h.textContent); })[0], tw = hEm && hEm.nextElementSibling;
+          var rows = AID.map(function(a){ return '<tr><th>' + a[1] + '</th><td>' + r.sentences(g.aid[a[0]]).slice(0, 3).map(function(t){ return '• ' + esc(t); }).join('<br>') + '</td></tr>'; }).join('');
+          var html = '<h4 class="ms-h3 em"><i></i>응급처치 요령</h4><div class="table-wrap ms-tw"><table class="ctbl em-tbl ms-et"><tbody>' + rows + '</tbody></table></div>';
+          if(hEm && tw){ var tmp = document.createElement('div'); tmp.innerHTML = html; hEm.parentNode.replaceChild(tmp.firstChild, hEm); tw.parentNode.replaceChild(tmp.firstChild, tw); }
+          else con.firstElementChild.insertAdjacentHTML('beforeend', html);
+        }
+      }
+    };
+    // v21.78 받아 둔 자료가 있으면 그림문자와 같이 바로 · 뒤에서 최신으로 확인해 바뀌었을 때만 다시 그림
+    var g0 = window.BMPPE.peek(name);
+    if(g0) render(g0); else box.innerHTML = '<div style="font-size:13px;font-weight:800;color:#3F7518;margin-bottom:6px">보호구</div><div style="font-size:12.5px;color:#888">불러오는 중…</div>';
+    window.BMPPE.guide(name).then(function(g){ if(g || !g0) render(g); });
+  }
 })();
 
 </script>
