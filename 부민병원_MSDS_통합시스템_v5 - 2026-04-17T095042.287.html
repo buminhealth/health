@@ -947,6 +947,25 @@ textarea.fc{resize:vertical;min-height:88px;line-height:1.75;font-size:11.5px}
 .ms-h3.em{color:#A3302A}.ms-h3.em i{background:#C23B32}
 .ms-warn{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center;background:#FAFAF8;border:1px solid #ECEBE7;border-radius:8px;padding:14px 16px}
 .ms-ct .ms-yes{color:#2F5A10;font-weight:700}
+@media(min-width:761px){#productList{width:clamp(250px,24vw,340px);flex:0 0 clamp(250px,24vw,340px)}}
+.ms-warn{--msfs:80px}
+.ms-warn.fit1{flex-wrap:nowrap}
+.ms-warn .ms-pgms{flex:0 0 auto}
+.ms-warn.fit1 .ms-pgms{flex-wrap:nowrap}
+.ms-warn .ms-pgm{width:calc(var(--msfs) + 6px)}
+.ms-warn .ms-pgm div{width:var(--msfs);height:var(--msfs)}
+.ms-warn .ms-pgm figcaption{font-size:clamp(11.5px,calc(var(--msfs) * .175),14px)}
+.ms-warn{align-items:flex-start}
+.ms-pgw{flex:0 0 auto;min-width:0}
+.ms-wt{font-size:13px;font-weight:800;color:#3F7518;line-height:18px;height:18px;margin-bottom:6px}
+.ms-ppe{flex:0 0 auto;align-self:stretch;display:flex;flex-direction:column;justify-content:flex-start;border-left:1px solid #E4E2DC;padding-left:16px;min-width:0}
+.ms-ppes{display:flex;gap:8px;flex-wrap:nowrap}
+.ms-ppi{margin:0;width:calc(var(--msfs) + 6px);text-align:center}
+.ms-ppi div{width:var(--msfs);height:var(--msfs);margin:0 auto;display:grid;place-items:center}
+.ms-ppi img{width:86%;height:86%;border-radius:50%;display:block}
+.ms-ppi figcaption{margin-top:4px;font-size:clamp(11px,calc(var(--msfs) * .16),13px);line-height:1.3;word-break:keep-all}
+.ms-ppe-msg{font-size:12.5px;color:#888;max-width:240px;line-height:1.45}
+@media(max-width:760px){.ms-ppe{border-left:0;padding-left:0;width:100%}.ms-ppes{flex-wrap:wrap;justify-content:center}}
 .ms-pgms{display:flex;flex-wrap:wrap;gap:8px}
 .ms-pgm{margin:0;width:86px;text-align:center}
 .ms-pgm div{width:80px;height:80px;margin:0 auto;background:#fff;border:1px solid var(--bm-line);border-radius:4px;display:grid;place-items:center;padding:4px;box-sizing:border-box}
@@ -4831,7 +4850,10 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<b>B</b> chemicals 시트에서 특별관리물질 체크가 성분과 맞지 않는 제품 → 고른 것만 고침 (A를 먼저).</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="chemm-spfix" style="' + BTN_P + '">A. 법령대조표 특별관리 점검</button>' +
         '<button type="button" id="chemm-spchk" style="' + BTN + '">B. chemicals 시트 특별관리 점검</button></div>' +
-      '<div id="chemm-sp-out" style="margin-top:8px;font-size:12.5px"></div></div>';
+      '<div id="chemm-sp-out" style="margin-top:8px;font-size:12.5px"></div></div>' +
+      '<div style="' + BOX + '"><div style="font-weight:800;color:#3F7518;margin-bottom:6px">⑦ 관리요령 미리 읽기 (MSDS 화면 보호구 · 응급처치)</div>' +
+      '<div style="font-size:12px;color:#5A5650;margin-bottom:8px;line-height:1.7">관리요령을 출력하지 않아도 MSDS 화면에 보호구 · 응급처치가 보이도록, 아직 안 읽은 MSDS(PDF)를 AI로 미리 읽어 둡니다. 한 번에 몇 개씩 이어서 읽고(물질당 20~60초), 이 화면을 닫으면 멈춥니다. MSDS 화면에서 물질을 처음 열 때도 자동으로 읽습니다.</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="chemm-gb" style="' + BTN_P + '">아직 안 읽은 MSDS 미리 읽기</button><button type="button" id="chemm-gb-x" style="' + BTN + ';display:none">멈춤</button><span id="chemm-gb-msg" style="font-size:12.5px"></span></div></div>';
     var DEF = { hc: ['12개월', '시행규칙 별표22'], we: ['6개월', '시행규칙 별표21'], target: ['해당', '안전보건규칙 별표12'], special: ['해당', '안전보건규칙 별표12 (특별관리)'] };
     // v20.6: 국가법령정보 OPEN API — 별표 원문을 칸에 채우고, 확인 후 [법령대조표에 넣기]
     var lawMsg = function(h){ document.getElementById('chemm-law-msg').innerHTML = h; };
@@ -4960,6 +4982,25 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         say('chemicals 시트 특별관리물질: 체크 풀기 ' + y.cleared + ' · 체크 ' + y.added, 'ok');
         document.getElementById('chemm-spchk').click();
       };
+    };
+    // v21.79 ⑦ 관리요령 미리 읽기
+    (async function(){ var m = document.getElementById('chemm-gb-msg'); var x = await BMAUTH.post('guide.batch', { dry: true }); if(m && x && x.success) m.textContent = '아직 안 읽은 MSDS ' + x.left + '종'; })();
+    document.getElementById('chemm-gb').onclick = async function(){
+      var btn = this, stop = document.getElementById('chemm-gb-x'), m = document.getElementById('chemm-gb-msg'), total = 0, bad = [];
+      btn.disabled = true; stop.style.display = ''; var halt = false; stop.onclick = function(){ halt = true; m.textContent += ' — 멈추는 중'; };
+      try{
+        for(var round = 0; round < 60 && !halt; round++){
+          m.innerHTML = '<span style="color:#5A5650">읽는 중… (지금까지 ' + total + '종)</span>';
+          var x = await BMAUTH.post('guide.batch', { max: 6 });
+          if(!x || !x.success){ m.innerHTML = '<span style="color:#A3302A">' + esc((x && x.error) || '실패') + '</span>'; break; }
+          total += x.done.length; bad = bad.concat(x.fail || []);
+          if(!x.left || (!x.done.length && !(x.fail || []).length)){ m.innerHTML = '<span style="color:#345C12">다 읽었습니다 — 이번에 ' + total + '종</span>'; break; }
+          if(!x.done.length){ m.innerHTML = '<span style="color:#A3302A">더 읽지 못했습니다 (남은 ' + x.left + '종)</span>'; break; }
+        }
+        if(halt) m.innerHTML = '<span>멈춤 — 이번에 ' + total + '종 읽음</span>';
+        if(bad.length) m.innerHTML += '<div style="color:#A3302A;margin-top:4px">읽지 못한 것 ' + bad.length + '종: ' + bad.slice(0, 8).map(function(b){ return esc(b.name) + '(' + esc(String(b.error).slice(0, 40)) + ')'; }).join(' · ') + '</div>';
+        if(window.BMPPE) BMPPE.loadLite(true);
+      } finally { btn.disabled = false; stop.style.display = 'none'; }
     };
     document.getElementById('chemm-seed').onclick = async function(){
       var x = await BMAUTH.post('chem.seedLaw', {});
@@ -5686,7 +5727,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.78';
+  var SERVER_EXPECT = 'v21.80';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -20556,6 +20597,9 @@ self.addEventListener('fetch',e=>{
     var tx = function(id, label, v){ return '<label for="' + id + '">' + label + '</label><input type="text" id="' + id + '" value="' + esc(v || '') + '">'; };
     var pic = {}; (g.pictos || []).forEach(function(x){ pic[x.code] = x.desc || ''; });
     var q = g.ppe || {}, s8 = g.sec8 || {};
+    var qcd = q.cond || {}, CONDS = ['', '노출시', '필요시', '환기불충분', '사용빈도·노출이 심한 경우', '확인필요'];   // v21.80 착용 조건을 관리자가 고름
+    var condSel = function(k){ var v = qcd[k] || '', o = CONDS.indexOf(v) < 0 ? CONDS.concat([v]) : CONDS;
+      return '<select data-cond="' + k + '" aria-label="착용 조건" style="width:auto;margin-left:4px;font-size:12.5px">' + o.map(function(c){ return '<option value="' + esc(c) + '"' + (c === v ? ' selected' : '') + '>' + (c ? '(' + esc(c) + ')' : '항상') + '</option>'; }).join('') + '</select>'; };
     ed.innerHTML = '<div class="gd-row" style="justify-content:space-between"><b style="font-size:15px">관리자 · 관리요령 내용' + (g.at ? ' <span style="font-weight:400;font-size:12px;color:#5A5650">(' + esc(g.src || '') + ' · ' + esc(g.at) + ')</span>' : '') + '</b>' +
         '<span class="gd-row"><button class="gd-btn" id="gd-ai"' + (p.pdfUrl ? '' : ' title="PDF 링크가 없으면 아래에서 PDF를 고르세요"') + '>MSDS 다시 읽기</button><label class="gd-btn" style="display:inline-flex;align-items:center">다른 PDF로 읽기<input type="file" id="gd-pdf" accept="application/pdf" style="display:none"></label></span></div>' +
       '<div id="gd-msg"></div>' +
@@ -20571,8 +20615,9 @@ self.addEventListener('fetch',e=>{
         P_ROWS.map(function(r){ return '<div>' + ta('gd-p-' + r[0], r[1], (g.p || {})[r[0]], 3) + '</div>'; }).join('') + '</div>' +
       '<h4>적절한 보호구 <span style="font-weight:400;font-size:12px;color:#5A5650">8번 단어로 고름 · 8번에 없는 부위는 P280</span></h4>' +
         ((q.check || []).length ? '<div>' + q.check.map(function(c){ return '<span class="gd-flag">확인 필요 · ' + esc(c) + '</span>'; }).join('') + '</div>' : '') +
-        '<div class="gd-row" style="margin:6px 0"><label class="gd-chk" style="margin:0">호흡기 <select id="gd-resp" style="width:auto;margin-left:4px"><option value="">없음</option><option value="gas"' + (q.resp === 'gas' ? ' selected' : '') + '>방독마스크</option><option value="dust"' + (q.resp === 'dust' ? ' selected' : '') + '>방진마스크</option></select></label>' +
-          '<label class="gd-chk"><input type="checkbox" id="gd-eye"' + (q.eye ? ' checked' : '') + '> 보안경</label><label class="gd-chk"><input type="checkbox" id="gd-hand"' + (q.hand ? ' checked' : '') + '> 보호장갑</label><label class="gd-chk"><input type="checkbox" id="gd-ppebody"' + (q.body ? ' checked' : '') + '> 보호의</label></div>' +
+        '<div class="gd-row" style="margin:6px 0;flex-wrap:wrap;gap:6px 14px"><label class="gd-chk" style="margin:0">호흡기 <select id="gd-resp" style="width:auto;margin-left:4px"><option value="">없음</option><option value="gas"' + (q.resp === 'gas' ? ' selected' : '') + '>방독마스크</option><option value="dust"' + (q.resp === 'dust' ? ' selected' : '') + '>방진마스크</option></select>' + condSel('resp') + '</label>' +
+          '<label class="gd-chk"><input type="checkbox" id="gd-eye"' + (q.eye ? ' checked' : '') + '> 보안경' + condSel('eye') + '</label><label class="gd-chk"><input type="checkbox" id="gd-hand"' + (q.hand ? ' checked' : '') + '> 보호장갑' + condSel('hand') + '</label><label class="gd-chk"><input type="checkbox" id="gd-ppebody"' + (q.body ? ' checked' : '') + '> 보호의' + condSel('body') + '</label></div>' +
+          '<div style="font-size:12px;color:#5A5650;margin:-2px 0 4px">착용 조건: 고른 조건이 보호구 이름 앞에 (노출시) 처럼 붙어 관리요령 · 일람표 · MSDS 화면 · 위험성평가에 같이 나옵니다</div>' +
         ((s8.resp || s8.eye || s8.hand || s8.body || g.p280) ? '<div style="font-size:12px;color:#5A5650;line-height:1.5">8번 원문 — 호흡기: ' + esc(s8.resp || '-') + ' / 눈: ' + esc(s8.eye || '-') + ' / 손: ' + esc(s8.hand || '-') + ' / 신체: ' + esc(s8.body || '-') + (g.p280 ? '<br>P280: ' + esc(g.p280) : '') + '</div>' : '') +
       '<h4>응급조치 요령 (4번)</h4><div class="gd-g2">' + AID.map(function(r){ return '<div>' + ta('gd-a-' + r[0], r[1], (g.aid || {})[r[0]], 2) + '</div>'; }).join('') + '</div>' +
       '<h4>사고시 대처방법 (6번 · 3줄)</h4>' + ta('gd-spill', '한 줄에 하나', g.spill, 3) +
@@ -20598,15 +20643,21 @@ self.addEventListener('fetch',e=>{
       P_ROWS.forEach(function(r){ pp[r[0]] = lines('gd-p-' + r[0]); });
       AID.forEach(function(r){ aid[r[0]] = val('gd-a-' + r[0]); });
       var resp = val('gd-resp'), ppe = { resp: resp, eye: document.getElementById('gd-eye').checked, hand: document.getElementById('gd-hand').checked, body: document.getElementById('gd-ppebody').checked };
-      var oq = old.ppe || {}, manual = !!old.ppeManual || ppe.resp !== (oq.resp || '') || ppe.eye !== !!oq.eye || ppe.hand !== !!oq.hand || ppe.body !== !!oq.body;
+      var cond = {}, ocd = (old.ppe || {}).cond || {}, condCh = false;   // v21.80 착용 조건
+      ed.querySelectorAll('[data-cond]').forEach(function(sel){ var k = sel.getAttribute('data-cond'); if(sel.value) cond[k] = sel.value; if((ocd[k] || '') !== sel.value) condCh = true; });
+      ppe.cond = cond;
+      var oq = old.ppe || {}, manual = !!old.ppeManual || condCh || ppe.resp !== (oq.resp || '') || ppe.eye !== !!oq.eye || ppe.hand !== !!oq.hand || ppe.body !== !!oq.body;
       var data = { name: p.name, signal: val('gd-sig'), pictos: pictos, h: lines('gd-h'), extra: lines('gd-extra'), p: pp, p280: old.p280 || '', sec8: old.sec8 || {}, aid: aid, spill: lines('gd-spill'),
                    supplier: { name: val('gd-sn'), addr: val('gd-addr'), tel: val('gd-tel') }, rev: val('gd-rev'), comps: old.comps || [], warnings: old.warnings || [], ppe: ppe, ppeManual: manual };
       var x = await post('guide.save', { name: p.name, data: data, ok: ok });
       if(!x.success){ say(/unknown op/.test(x.error || '') ? '서버(Code.gs)를 v21.18 이상으로 배포하면 사용할 수 있습니다' : (x.error || '저장 실패'), 'err'); return; }
       cache[p.name] = Object.assign({ ok: x.ok, src: '관리자 확인', at: '방금' }, x.data);
+      // v21.80 저장 즉시 MSDS 화면 · 위험성평가 등이 쓰는 보호구 · 응급처치 · 그림문자 자료도 바꿈 (다른 PC는 화면을 열 때 서버에서 새로 받음)
+      try{ if(window.BMPPE) BMPPE._put(p.name, cache[p.name]); }catch(_){}
+      try{ var cc = (typeof curChem !== 'undefined' && curChem) ? curChem : null; if(cc && cc.name === p.name && typeof showDetail === 'function' && document.getElementById('detailContent')) showDetail(p.name); }catch(_){}
       if(cur){ cur.state = ''; cur.err = ''; }
       renderDlg();
-      say('저장했습니다 — 이 내용으로 출력됩니다', 'ok');
+      say('저장했습니다 — 관리요령 출력 · 보호구 일람표 · MSDS 화면(그림문자 · 신호어 · 보호구 · 응급처치) · 위험성평가에 같이 반영됩니다', 'ok');
     };
     document.getElementById('gd-save1').onclick = function(){ save(true); };
   }
@@ -21994,7 +22045,8 @@ var CRA = (function(){
     $('cra-qty').value = String(it.qty || 1);
     bindDetail(it);
     // v21.73 저장된 평가에 MSDS 8번 보호구가 없으면 관리요령에서 읽어 둔 것을 보여 줌 (착용 조건 포함)
-    if(!it.ppe8 && window.BMPPE) BMPPE.guide(it.product).then(function(g){ var el = $('cra-ppe8'); var l = g && g.ppe ? BMPPE.labels(g.ppe) : ''; if(el && l && st.it === it){ el.innerHTML = 'MSDS 8번 개인보호구 (관리요령에서): <b>' + esc(l) + '</b>'; it.ppe8 = l; } });
+    // v21.80 관리자가 관리요령에서 보호구 · 착용 조건을 고치면 위험성평가에도 최신으로 (저장된 글자와 다르면 바꿔 보여주고 다음 저장 때 같이 저장)
+    if(window.BMPPE) BMPPE.guide(it.product).then(function(g){ var el = $('cra-ppe8'); var l = g && g.ppe ? BMPPE.labels(g.ppe) : ''; if(el && l && st.it === it && l !== it.ppe8){ el.innerHTML = 'MSDS 8번 개인보호구 (관리요령에서' + (it.ppe8 ? ' · 최신으로 바뀜' : '') + '): <b>' + esc(l) + '</b>'; it.ppe8 = l; } });
   }
   function bindDetail(it){
     var re = function(){ drawDetail(); };
@@ -24566,12 +24618,13 @@ window.BMPPE = (function(){
     var v = null;
     try{ var r = window.BMAUTH ? await BMAUTH.post('guide.get', { names: [name] }) : null; v = (r && r.success && r.data && r.data[name]) || null; }catch(_){}
     cache[name] = { t: Date.now(), v: v };
-    if(v){ lite.data[name] = { ppe: v.ppe, aid: v.aid }; saveLite(); }   // 받은 것으로 가벼운 자료도 고침
+    if(v){ lite.data[name] = { ppe: v.ppe, aid: v.aid, ok: !!v.ok, signal: v.signal || '', pictos: (v.pictos || []).map(function(x){ return { code: x.code }; }) }; saveLite(); }   // 받은 것으로 가벼운 자료도 고침
     return v;
   }
   var kick = function(){ setTimeout(function(){ loadLite(false); }, 800); };
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', kick); else kick();
-  return { list: list, labels: labels, html: html, ambigHtml: ambigHtml, guide: guide, peek: peek, loadLite: loadLite, _cache: cache, _lite: function(){ return lite; } };
+  function put(name, v){ if(!v) return; cache[name] = { t: Date.now(), v: v }; lite.data[name] = { ppe: v.ppe, aid: v.aid, ok: !!v.ok, signal: v.signal || '', pictos: (v.pictos || []).map(function(x){ return { code: x.code }; }) }; saveLite(); }   // v21.80 관리자 확인 그림문자 · 신호어도
+  return { list: list, labels: labels, html: html, ambigHtml: ambigHtml, guide: guide, peek: peek, loadLite: loadLite, _put: put, _cache: cache, _lite: function(){ return lite; } };
 })();
 
 /* v21.73 MSDS 상세 화면을 관리요령과 같은 글자로
@@ -24607,16 +24660,20 @@ window.BMPPE = (function(){
     }
     // 보호구 그림과 문자 · 응급처치 요령: 관리요령 자료(서버에 읽어 둔 것)
     // v21.75 보호구는 경고표지 칸 안, 그림문자 오른쪽 빈자리에
-    var box = document.createElement('div'); box.className = 'ms-ppe'; box.style.cssText = 'flex:1 1 320px;min-width:0;align-self:stretch;display:flex;flex-direction:column;justify-content:center;border-left:1px solid #E4E2DC;padding-left:18px';
+    var box = document.createElement('div'); box.className = 'ms-ppe';
+    // v21.79 그림문자 위에도 같은 높이의 '경고표지' 제목 → 보호구 그림과 같은 줄 높이
+    var pgs = warn && warn.querySelector('.ms-pgms');
+    if(pgs && !warn.querySelector('.ms-pgw')){ var pw = document.createElement('div'); pw.className = 'ms-pgw'; pw.innerHTML = '<div class="ms-wt">경고표지</div>'; pgs.parentNode.insertBefore(pw, pgs); pw.appendChild(pgs); }
     if(warn) warn.appendChild(box);
     var shown = '';
     var render = function(g){
       if(!document.body.contains(box)) return;
-      var sig = JSON.stringify(g ? [g.ppe, g.aid] : null); if(sig === shown) return; shown = sig;
+      var sig = JSON.stringify(g ? [g.ppe, g.aid, g.ok, g.signal, (g.pictos || []).map(function(x){ return x.code; })] : null); if(sig === shown) return; shown = sig;
+      okPics(g);
       var items = g && r.ppeItems ? r.ppeItems(g) : [];
-      box.innerHTML = '<div style="font-size:13px;font-weight:800;color:#3F7518;margin-bottom:6px">보호구</div>' +
-        (items.length ? '<div style="display:flex;gap:14px;flex-wrap:wrap">' + items.map(function(q){ return '<figure style="margin:0;display:flex;flex-direction:column;align-items:center;gap:4px;width:124px"><img src="' + q.img + '" alt="' + esc(q.name) + '" style="width:64px;height:64px;border-radius:50%"><figcaption style="font-size:12.5px;text-align:center;line-height:1.3">' + esc(q.label || q.name) + '</figcaption></figure>'; }).join('') + '</div>' + (window.BMPPE.ambigHtml((g && g.ppe) || null))
-          : '<div style="font-size:12.5px;color:#888">관리요령을 아직 읽지 않았습니다 — [관리요령 출력]을 한 번 누르면 MSDS 8번을 읽어 여기에도 보입니다</div>');
+      box.innerHTML = '<div class="ms-wt">보호구</div>' +
+        (items.length ? '<div class="ms-ppes">' + items.map(function(q){ return '<figure class="ms-ppi"><div><img src="' + q.img + '" alt="' + esc(q.name) + '"></div><figcaption>' + esc(q.label || q.name) + '</figcaption></figure>'; }).join('') + '</div>' + (window.BMPPE.ambigHtml((g && g.ppe) || null))
+          : '<div class="ms-ppe-msg">' + (p.pdfUrl ? 'MSDS 8번을 읽는 중입니다… (이 물질은 처음 한 번만 20~60초)' : 'MSDS PDF가 없어 보호구를 읽을 수 없습니다') + '</div>');
       if(g && g.aid && r.sentences){
         var AID = [['eye', '눈'], ['skin', '피부'], ['inhal', '흡입'], ['ingest', '섭취']].filter(function(a){ return g.aid[a[0]]; });
         if(AID.length){
@@ -24627,12 +24684,55 @@ window.BMPPE = (function(){
           else con.firstElementChild.insertAdjacentHTML('beforeend', html);
         }
       }
+      fit();
+    };
+    // v21.79 그림문자 · 보호구를 한 줄에: 칸 너비에 맞춰 그림 크기를 자동으로 (54~80px) · 간격은 그림문자와 같게
+    var fit = function(){ if(window.bmMsFit) window.bmMsFit(); };
+    // v21.80 관리자가 관리요령에서 확인 · 저장한 그림문자 · 신호어 → MSDS 화면도 같게 (MSDS 목록 시트는 그대로)
+    var okPics = function(g){
+      if(!g || !g.ok || !warn || !r.IMG || !r.GHS) return;
+      var codes = (g.pictos || []).map(function(x){ return x.code; }).filter(function(c){ return r.IMG[c]; });
+      var pg = warn.querySelector('.ms-pgms');
+      if(pg){
+        var now = [].map.call(pg.querySelectorAll('.ms-pgm figcaption'), function(f){ return r.ghsOf ? r.ghsOf(f.textContent) : ''; }).sort().join(',');
+        if(now !== codes.slice().sort().join(',')){
+          pg.innerHTML = codes.length ? codes.map(function(c){ return '<figure class="ms-pgm"><div><img src="' + r.IMG[c] + '" alt="' + esc(r.GHS[c]) + '"></div><figcaption>' + esc(r.GHS[c]) + '</figcaption></figure>'; }).join('') : '<span class="ms-none">그림문자 없음</span>';
+          pg.setAttribute('data-src', 'guide');
+        }
+      }
+      if(hWarn && g.signal !== undefined){
+        var sw = hWarn.querySelector('.ms-sw'), want = g.signal || String(p.signalWord || '').trim();
+        if(want && (!sw || sw.textContent.indexOf(want) < 0)){ if(!sw){ sw = document.createElement('span'); var sub = hWarn.querySelector('.ms-sub'); hWarn.insertBefore(sw, sub || null); } sw.className = 'ms-sw ' + (want === '위험' ? 'd' : 'w'); sw.textContent = '신호어 · ' + want; }
+      }
+    };
+    // v21.79 관리요령을 출력하지 않았어도: 처음 볼 때 MSDS 8번을 자동으로 읽음 (관리요령 출력과 같은 서버 기능 · 한 번 읽으면 저장)
+    var autoRead = async function(tries){
+      if(!p.pdfUrl || !window.BMAUTH) return;
+      var x = null; try{ x = await BMAUTH.post('guide.auto', { name: name }); }catch(_){}
+      if(!document.body.contains(box)) return;
+      if(x && x.success && x.data){ window.BMPPE._put(name, x.data); render(x.data); return; }
+      if(x && x.busy && tries < 6){ setTimeout(function(){ autoRead(tries + 1); }, 12000); return; }
+      var m = box.querySelector('.ms-ppe-msg'); if(m) m.textContent = '보호구를 읽지 못했습니다' + (x && x.error ? ' — ' + x.error : '') + ' · [관리요령 출력]으로 다시 시도할 수 있습니다';
     };
     // v21.78 받아 둔 자료가 있으면 그림문자와 같이 바로 · 뒤에서 최신으로 확인해 바뀌었을 때만 다시 그림
     var g0 = window.BMPPE.peek(name);
-    if(g0) render(g0); else box.innerHTML = '<div style="font-size:13px;font-weight:800;color:#3F7518;margin-bottom:6px">보호구</div><div style="font-size:12.5px;color:#888">불러오는 중…</div>';
-    window.BMPPE.guide(name).then(function(g){ if(g || !g0) render(g); });
+    if(g0) render(g0); else box.innerHTML = '<div class="ms-wt">보호구</div><div class="ms-ppe-msg">불러오는 중…</div>';
+    window.BMPPE.guide(name).then(function(g){ if(g || !g0) render(g); if(!g && !g0) autoRead(0); });
+    fit();
   }
+  // v21.79 그림문자 + 보호구 한 줄 맞춤 (화면 크기 · 왼쪽 목록에 따라)
+  window.bmMsFit = function(){
+    var warn = document.querySelector('#detailContent .ms-warn'); if(!warn) return;
+    if(window.innerWidth <= 760){ warn.style.removeProperty('--msfs'); warn.classList.remove('fit1'); return; }
+    var n = warn.querySelectorAll('.ms-pgm, .ms-ppi').length, hasPpe = !!warn.querySelector('.ms-ppi');
+    if(!n) return;
+    var cs = getComputedStyle(warn), avail = warn.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (hasPpe ? 20 + 1 + 16 : 0) - 2;
+    var gap = 8, size = Math.floor((avail - gap * (n - 1)) / n) - 6;
+    size = Math.max(54, Math.min(80, size));
+    warn.style.setProperty('--msfs', size + 'px');
+    warn.classList.toggle('fit1', (size + 6) * n + gap * (n - 1) <= avail + 1);
+  };
+  var rz = null; window.addEventListener('resize', function(){ clearTimeout(rz); rz = setTimeout(window.bmMsFit, 120); });
 })();
 
 </script>
