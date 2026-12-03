@@ -5727,7 +5727,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.80';
+  var SERVER_EXPECT = 'v21.82';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -20239,7 +20239,11 @@ self.addEventListener('fetch',e=>{
   }
   // v21.18 줄마다 요소로 — fitA4가 넘치는 줄만 글자를 줄여 한 줄로 맞춤
   function bullets(arr){ return '<div style="flex:1 1 0;min-width:0;width:0;max-width:100%">' + arr.map(function(l){ return '<span data-l style="display:block;white-space:nowrap;overflow:hidden;padding-left:.9em;text-indent:-.9em">• ' + esc(l) + '</span>'; }).join('') + '</div>'; }
-  function sentences(t){ return String(t || '').split(/(?<=[.다])\s+/).map(function(x){ return x.trim(); }).filter(Boolean); }
+  function sentences(t){   // v21.82 문장 끝 괄호 '(적어도 15~20분간)' · '(15분 이상)'은 그 문장의 끝 → 앞 줄에 붙이고 괄호 다음부터 새 줄
+    var s = String(t || '').replace(/\s+/g, ' ').trim();
+    s = s.replace(/([.다오것요]\.?\s*[(（][^()（）]{1,40}[)）])\s*[,，.]?\s*(?=\S)/g, '$1\n');
+    return s.split('\n').reduce(function(o, x){ return o.concat(x.split(/(?<=[.다])\s+(?![(（])/)); }, []).map(function(x){ return x.trim(); }).filter(Boolean);
+  }
   function ppeItems(g){
     var q = g.ppe || {}, c = q.cond || {}, out = [];
     var pf = function(k){ return c[k] ? '(' + c[k] + ') ' : ''; };   // v21.73 MSDS 8번 착용 조건 — (노출시) · (필요시)
@@ -20556,7 +20560,7 @@ self.addEventListener('fetch',e=>{
       (cur.mode === 'dept' && missN > 0 && !reading ? '<div class="gd-row" style="margin:0 0 8px 28px"><button class="gd-btn" id="gd-readall">아직 안 읽은 ' + missN + '개 지금 읽기</button><small style="color:#5A5650">한 물질에 20~60초 · 읽은 것만 출력됩니다</small></div>' : '') +
       (cur.mode === 'dept' && cur.err && !reading ? '<div class="gd-note err">' + esc(cur.err) + '</div>' : '') +
       '<label class="gd-chk" style="margin:6px 0 12px"><input type="checkbox" id="gd-ppe"' + (cur.ppe ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:#67AF28"> 보호구 일람표 함께 출력</label>' +
-      '<div class="gd-row" style="justify-content:space-between">' + (isAdmin() ? '<button class="gd-btn" id="gd-edit-tg" aria-expanded="' + (cur.edit ? 'true' : 'false') + '">' + (cur.edit ? '고치기 닫기' : '내용 고치기 (관리자)') + '</button>' : '<span></span>') +
+      '<div class="gd-row" style="justify-content:space-between">' + (isAdmin() ? '<button class="gd-btn" id="gd-edit-tg" aria-expanded="' + (cur.edit ? 'true' : 'false') + '">' + (cur.edit ? '고치기 닫기' : '내용 고치기 (관리자)') + '</button>' : '<button class="gd-btn" id="gd-edit-login" title="부서 로그인 · 비로그인 상태에서는 관리자로 로그인해야 고칠 수 있습니다">내용 고치기 (관리자 로그인)</button>') +
         '<span class="gd-row"><button class="gd-btn" id="gd-close">닫기</button><button class="gd-btn p" id="gd-print"' + (canPrint ? '' : ' disabled') + '>출력</button></span></div>' +
       (isAdmin() && cur.edit ? '<div class="gd-ed" id="gd-ed"></div>' : '');
     body.querySelectorAll('input[name="gd-m"]').forEach(function(x){ x.onchange = function(){ cur.mode = x.value; cur.err = cur.mode === 'one' ? cur.err : ''; renderDlg(); if(cur.mode === 'one' && !ready(cur.p.name) && cur.state !== 'reading') readOne(); }; });
@@ -20564,6 +20568,15 @@ self.addEventListener('fetch',e=>{
     var ra = document.getElementById('gd-readall'); if(ra) ra.onclick = readDept;
     var rt = document.getElementById('gd-retry'); if(rt) rt.onclick = readOne;
     var et = document.getElementById('gd-edit-tg'); if(et) et.onclick = function(){ cur.edit = !cur.edit; renderDlg(); };
+    // v21.82 부서 로그인 · 로그인 만료일 때: 관리자 로그인 창 → 로그인되면 이 물질의 고치기 칸을 바로 다시 엶
+    var el82 = document.getElementById('gd-edit-login'); if(el82) el82.onclick = function(){
+      var nm = cur.p.name; close();
+      try{ window.BMAUTH && BMAUTH.showLogin(); }catch(_){}
+      var n = 0, t = setInterval(function(){
+        if(isAdmin()){ clearInterval(t); open(nm); if(cur){ cur.edit = true; renderDlg(); } }
+        else if(++n > 400) clearInterval(t);
+      }, 700);
+    };
     document.getElementById('gd-ppe').onchange = function(){ cur.ppe = this.checked; };
     document.getElementById('gd-close').onclick = close;
     document.getElementById('gd-print').onclick = doPrint;
@@ -20622,6 +20635,7 @@ self.addEventListener('fetch',e=>{
       '<h4>응급조치 요령 (4번)</h4><div class="gd-g2">' + AID.map(function(r){ return '<div>' + ta('gd-a-' + r[0], r[1], (g.aid || {})[r[0]], 2) + '</div>'; }).join('') + '</div>' +
       '<h4>사고시 대처방법 (6번 · 3줄)</h4>' + ta('gd-spill', '한 줄에 하나', g.spill, 3) +
       '<h4>공급자 · 개정일</h4><div class="gd-g2"><div>' + tx('gd-sn', '공급자', (g.supplier || {}).name || p.manufacturer) + '</div><div>' + tx('gd-tel', '긴급전화', (g.supplier || {}).tel) + '</div><div>' + tx('gd-addr', '주소', (g.supplier || {}).addr) + '</div><div>' + tx('gd-rev', 'MSDS 최종 개정일', g.rev) + '</div></div>' +
+      '<div class="gd-note" style="margin-top:12px">저장하면 바꾼 항목만 MSDS 목록 시트(그림문자 · 신호어 · 응급처치)에도 같이 고칩니다 · 시트(관리요령 · MSDS 목록)에서 직접 고친 것도 여기와 화면에 따라옵니다 (30초 안)</div>' +
       '<div class="gd-row" style="justify-content:flex-end;margin-top:14px"><button class="gd-btn p" id="gd-save1">저장 (고친 내용으로 출력 · 자동으로 다시 읽지 않음)</button></div>';
     var run = async function(content){
       var m = document.getElementById('gd-msg'); m.innerHTML = '<div class="gd-note" role="status"><span class="gd-spin" aria-hidden="true"></span>MSDS를 다시 읽는 중… (20~60초)</div>';
@@ -20654,10 +20668,13 @@ self.addEventListener('fetch',e=>{
       cache[p.name] = Object.assign({ ok: x.ok, src: '관리자 확인', at: '방금' }, x.data);
       // v21.80 저장 즉시 MSDS 화면 · 위험성평가 등이 쓰는 보호구 · 응급처치 · 그림문자 자료도 바꿈 (다른 PC는 화면을 열 때 서버에서 새로 받음)
       try{ if(window.BMPPE) BMPPE._put(p.name, cache[p.name]); }catch(_){}
+      var ms81 = x.msds || [];   // v21.81 MSDS 목록 시트에서 같이 고친 칸
+      try{ var pm = (typeof productMap !== 'undefined' && productMap[p.name]) || null; if(pm && ms81.indexOf('sig') >= 0 && x.data.signal) pm.signalWord = x.data.signal; }catch(_){}
       try{ var cc = (typeof curChem !== 'undefined' && curChem) ? curChem : null; if(cc && cc.name === p.name && typeof showDetail === 'function' && document.getElementById('detailContent')) showDetail(p.name); }catch(_){}
       if(cur){ cur.state = ''; cur.err = ''; }
       renderDlg();
-      say('저장했습니다 — 관리요령 출력 · 보호구 일람표 · MSDS 화면(그림문자 · 신호어 · 보호구 · 응급처치) · 위험성평가에 같이 반영됩니다', 'ok');
+      var MSN = { icon: '그림문자', sig: '신호어', em: '응급처치' };
+      say('저장했습니다 — 관리요령 출력 · 보호구 일람표 · MSDS 화면 · 위험성평가에 같이 반영' + (ms81.length ? ' · MSDS 목록 시트의 ' + ms81.map(function(k){ return MSN[k] || k; }).join(' · ') + ' 칸도 고쳤습니다' : ''), 'ok');
     };
     document.getElementById('gd-save1').onclick = function(){ save(true); };
   }
@@ -24668,8 +24685,13 @@ window.BMPPE = (function(){
     var shown = '';
     var render = function(g){
       if(!document.body.contains(box)) return;
-      var sig = JSON.stringify(g ? [g.ppe, g.aid, g.ok, g.signal, (g.pictos || []).map(function(x){ return x.code; })] : null); if(sig === shown) return; shown = sig;
+      var sig = JSON.stringify(g ? [g.ppe, g.aid, g.ok, g.signal, (g.pictos || []).map(function(x){ return x.code; }), (g.comps || []).length] : null); if(sig === shown) return; shown = sig;
       okPics(g);
+      // v21.82 MSDS 목록 시트에 성분 줄이 없으면(정보 없음) MSDS에서 읽은 성분으로 채움
+      if(g && g.comps && g.comps.length && !(p.components || []).length){
+        var ctb = con.querySelector('.ms-ct tbody');
+        if(ctb && /정보 없음/.test(ctb.textContent)) ctb.innerHTML = g.comps.map(function(c){ return '<tr><td class="ms-cn">' + esc(c.name) + '</td><td>' + esc(c.cas || '-') + '</td><td class="ms-amt">' + esc(c.amount || '-') + '</td><td colspan="4" class="ms-na" style="font-size:13px">MSDS에서 읽은 성분 · MSDS 목록 시트에 성분 줄을 넣어 주세요</td></tr>'; }).join('');
+      }
       var items = g && r.ppeItems ? r.ppeItems(g) : [];
       box.innerHTML = '<div class="ms-wt">보호구</div>' +
         (items.length ? '<div class="ms-ppes">' + items.map(function(q){ return '<figure class="ms-ppi"><div><img src="' + q.img + '" alt="' + esc(q.name) + '"></div><figcaption>' + esc(q.label || q.name) + '</figcaption></figure>'; }).join('') + '</div>' + (window.BMPPE.ambigHtml((g && g.ppe) || null))
