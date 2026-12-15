@@ -3152,6 +3152,8 @@ input.apv-in[type=text]{width:110px}
     var keyOf = function(r){
       return r.recordId || [r.name, r.empNo, r.dept, r.type, String(r.dateStart || r.date || '').slice(0, 10)].join('|');
     };
+    var looseKey = function(cat, r){ r = r || {}; var sp = function(x){ return String(x || '').replace(/\s+/g, ''); }, d = String(r.dateStart || r.date || '').slice(0, 10);
+      return cat === 'chem' ? (r.filename ? 'f|' + r.filename : '') : cat === 'ppe' ? [sp(r.name), d, sp(r.itemsStr || '')].join('|') : [sp(r.name), sp(r.type), sp(r.dept), d].join('|'); };
     var added = 0;
     for(var i = 0; i < cats.length; i++){
       var cat = cats[i][0], path = cats[i][1], lsKey = cats[i][2];
@@ -3164,9 +3166,9 @@ input.apv-in[type=text]{width:110px}
       var build = function(server){
         var isObj = server && !Array.isArray(server) && Array.isArray(server.records);
         var list = isObj ? server.records.slice() : (Array.isArray(server) ? server.slice() : []);
-        var seen = new Set(list.map(keyOf));
+        var seen = new Set(list.map(keyOf)), seenL = new Set(list.map(function(r){ return looseKey(cat, r); }).filter(Boolean));   // v21.89 같은 사람 · 교육 · 날짜는 기록 번호가 달라도 한 번만
         var n = 0;
-        local.forEach(function(r){ var k = keyOf(r); if(!seen.has(k)){ seen.add(k); list.push(r); n++; } });
+        local.forEach(function(r){ var k = keyOf(r), l = looseKey(cat, r); if(!seen.has(k) && !(l && seenL.has(l))){ seen.add(k); if(l) seenL.add(l); list.push(r); n++; } });
         build.count = n;
         if(isObj) return Object.assign({}, server, { records: list });
         return (cat === 'ppe' && !server) ? { records: list } : list;
@@ -7400,12 +7402,16 @@ async function appendEduRecordsToGitHub(newRecs){
     if(!newRecs.length){ console.log('[appendEdu] 새 레코드 없음 — 건너뜀'); return; }
 
     const {data, sha} = await readGitHubJSON('records/edu_records.json');
+    const _replacing89 = !!(window.BMEDIT && BMEDIT.isFor && BMEDIT.isFor('edu'));
+    const _lk89 = r => [r.name, r.type, r.dept].map(x => String(x || '').replace(/\s+/g, '')).concat([String(r.dateStart || '').slice(0, 10)]).join('|');
     const getRebuilt = (freshData) => {
       let existing = bmRecList(freshData);
       if(typeof BM!=='undefined') BM.ensureIds(existing);
       if(typeof BM!=='undefined' && BM.filterTombstoned) existing = BM.filterTombstoned(existing,'edu');
       const map = new Map(existing.map(r => [r.recordId, r]));
+      const loose89 = new Set(existing.map(_lk89));   // v21.89 같은 사람 · 교육 · 부서 · 날짜가 이미 있으면 새 번호로 또 넣지 않음
       newRecs.forEach(r => {
+        if(!_replacing89 && !map.has(r.recordId) && loose89.has(_lk89(r))) return;
         const prev = map.get(r.recordId);
         if(!prev || (r.updatedAt||r.submitted||'') >= (prev.updatedAt||prev.submitted||''))
           map.set(r.recordId, r);
@@ -19697,7 +19703,10 @@ self.addEventListener('fetch',e=>{
         const ghIds = new Set(ghRecs.map(r => r.recordId).filter(Boolean));
 
         // 로컬에만 있는 레코드 추출
-        const localOnly = local.filter(r => r.recordId && !ghIds.has(r.recordId));
+        const looseKey = function(cat, r){ r = r || {}; var sp = function(x){ return String(x || '').replace(/\s+/g, ''); }, d = String(r.dateStart || r.date || '').slice(0, 10);
+      return cat === 'chem' ? (r.filename ? 'f|' + r.filename : '') : cat === 'ppe' ? [sp(r.name), d, sp(r.itemsStr || '')].join('|') : [sp(r.name), sp(r.type), sp(r.dept), d].join('|'); };
+        const ghLoose = new Set(ghRecs.map(r => looseKey(cat, r)).filter(Boolean));
+        const localOnly = local.filter(r => r.recordId && !ghIds.has(r.recordId) && !(looseKey(cat, r) && ghLoose.has(looseKey(cat, r))));   // v21.89 관리자가 복구한 같은 기록은 다시 올리지 않음
         if (!localOnly.length) continue;
 
         // 묘비에서 이 ID들 제거 (재업로드 가능)
@@ -24910,6 +24919,9 @@ window.BMPPE = (function(){
       for(var i = 0; i < a.length; i++){
         var c = a[i];
         T('다시 보내는 중… ' + (i + 1) + '/' + a.length, 'info');
+        // v21.89 먼저 서버 확인: 관리자가 이미 복구했거나 늦게 들어갔으면 다시 보내지 않음 (중복 방지)
+        if(await verify(c, { quiet: true, tries: 1, first: 10 })){ ok++; continue; }
+        c = ob().filter(function(x){ return x.id === c.id; })[0] || c;
         var nd = c.need || { rec: true, pdf: true }, k = c.kind || 'edu';
         if(nd.rec){ try{
           if(k === 'ppe' && c.ppe) origPpeSave(c.ppe.persons, c.fileName, c.ppe.sigs || []);
@@ -24968,12 +24980,16 @@ window.BMPPE = (function(){
       if(!dept || !date || !names.length){ $('rc-msg').textContent = '부서 · 교육일 · 이름을 채워 주세요'; return; }
       var fileName = (type === 'MSDS교육' ? 'MSDS교육일지' : '특별안전보건교육일지') + '-' + dept + '-' + (names.length === 1 ? names[0] : names[0] + '외' + (names.length - 1) + '명') + '-' + date + '.pdf';
       if(fname && /\.pdf$/i.test(fname) && parseName(fname).type) fileName = fname;
-      this.disabled = true; $('rc-msg').textContent = '복구 중…';
+      this.disabled = true; $('rc-msg').textContent = '서버에 이미 있는지 확인 중…';
+      // v21.89 이미 서버에 있으면(부서가 다시 보냈거나 늦게 들어감) 기록은 넣지 않고 빠진 PDF만
+      var pre = null; try{ pre = await post('edu.verify', { type: type, dept: dept, dateStart: date, names: names.join('|'), pdfPath: '교육일지/' + today().slice(0, 7) + '/' + (fname && parseName(fname).type ? fname : '') }); }catch(_){}
+      var haveRec = pre && pre.success && !pre.missing.length;
+      $('rc-msg').textContent = haveRec ? '교육기록은 이미 서버에 있습니다 — PDF만 보관합니다…' : '복구 중…';
       var emp = {}; try{ (window.EMP || window.employees || []).forEach(function(e){ if(e && e.name) emp[e.name] = e; }); }catch(_){}
       var params = { type: type, dept: dept, chem: $('rc-chem').value.trim(), dateStart: date, dateEnd: date, days: '1', time: $('rc-time').value.trim(),
         names: names.join('|'), empNos: names.map(function(n){ return (emp[n] && (emp[n].empNo || emp[n].no)) || ''; }).join('|'), joinDates: names.map(function(n){ return (emp[n] && (emp[n].join || emp[n].joinDate)) || ''; }).join('|'),
         sigCount: String(names.length), fileName: fileName };
-      try{ window._bmLastEduSave = null; origSave(params); }catch(e){ $('rc-msg').textContent = '기록 저장 오류: ' + e.message; this.disabled = false; return; }
+      if(!haveRec){ try{ window._bmLastEduSave = null; origSave(params); }catch(e){ $('rc-msg').textContent = '기록 저장 오류: ' + e.message; this.disabled = false; return; } }
       try{ await uploadPdfToGitHub(dataUrl, fileName); }catch(e){ $('rc-msg').textContent = 'PDF 보관 오류: ' + e.message + ' — 기록은 들어갔을 수 있습니다'; }
       var ok = await verify({ params: params, fileName: fileName, pdf: '' }, { quiet: true, first: 2500 });
       $('rc-msg').innerHTML = ok ? '<b style="color:#3B7322">복구했습니다 ✓ — 결재 · 부서현황에서 확인하세요</b>' : '<b style="color:#A3302A">서버 확인이 안 됩니다 — 잠시 뒤 결재 목록을 새로고침해 보세요</b>';
