@@ -5727,7 +5727,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.85';
+  var SERVER_EXPECT = 'v21.88';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -6495,6 +6495,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       if(!x.success){ say(x.error || '실패', 'err'); return; }
       if((x.iconsUnknown || []).length) alert('표준 9종에 없어 빠진 그림문자: ' + x.iconsUnknown.join(', ') + '\n물질 마스터에서 직접 확인해 주세요.');
       say((x.mode === 'revise' ? '개정 반영했습니다 — 기존 ' + x.oldRows + '줄 → ' : '추가했습니다 — ') + '시트 ' + x.row + '행부터 ' + x.rows + '줄' + (x.pdfUrl ? ' · 원본 PDF 링크 연결' : '') + ((x.iconNames || []).length ? ' · 그림문자 ' + x.iconNames.join(', ') : ' · 그림문자 없음') + (x.signalWord ? ' · 신호어 ' + x.signalWord : '') + '. MSDS 목록은 [동기화] 후 보입니다.', 'ok');
+      if(x.ledger){ var lg = x.ledger; setTimeout(function(){ say(lg.approved ? '신규사용 보고서' + (lg.docNo ? ' ' + lg.docNo : '') + ' 승인 — 신규사용 · 중단 대장에 반영했습니다' : (lg.skipped || ('보고서 승인 실패: ' + (lg.error || ''))), lg.approved ? 'ok' : (lg.error ? 'err' : 'info')); }, 1800); }
       if(x.raSaved && window.BMCRA){ BMCRA.invalidate(); setTimeout(function(){ say(x.raSaved === '저장' ? '화학물질 위험성평가 목록도 갱신했습니다' : '위험성평가 저장 ' + x.raSaved, x.raSaved === '저장' ? 'ok' : 'err'); }, 3400); }
       document.getElementById('ai-review').innerHTML = '';
       draft = null; cmp = null; products = null;
@@ -20722,7 +20723,10 @@ self.addEventListener('fetch',e=>{
 .lg-btn.r{color:#A3302A}
 .lg-btn.s{min-height:34px;padding:0 10px;font-size:13px}
 .lg-tw{overflow-x:auto;border:1px solid #E4E2DC;border-radius:8px;background:#fff}
-.lg-tbl{width:100%;border-collapse:collapse;font-size:14px;min-width:980px}
+.lg-tbl{width:100%;border-collapse:collapse;font-size:14px;min-width:760px}
+.lg-tbl tr>:last-child{position:sticky;right:0;z-index:1;background:#fff;box-shadow:-6px 0 8px -6px rgba(0,0,0,.18)}
+.lg-tbl tr>th:last-child{background:#F1F6EA}
+@media (max-width:1100px){.lg-tbl{font-size:13px}.lg-tbl td,.lg-tbl th{padding:7px 6px}.lg-tbl td.lg-src{max-width:200px}}
 .lg-tbl th{background:#F1F6EA;text-align:left;padding:9px 10px;border-bottom:1px solid #E4E2DC;white-space:nowrap}
 .lg-tbl td{padding:9px 10px;border-bottom:1px solid #ECEAE4;vertical-align:middle;white-space:nowrap}
 .lg-tbl td.lg-src{max-width:460px;overflow:hidden;text-overflow:ellipsis}
@@ -24796,5 +24800,200 @@ window.BMPPE = (function(){
   .adm-kpi-c,.lg-kpi button,.eb-kpi,.rp-k,.dv-card{max-width:none}
 }
 </style>
+<script>
+/* v21.87 교육일지 제출 안전장치
+   ① 제출 전 로그인 확인 (만료면 제출 안 함 · 작성 내용 그대로)
+   ② 제출 뒤 서버 확인 (교육이력대장 줄 + PDF) → 안 들어갔으면 이 PC '미전송 보관함'에 보관 + [다시 보내기]
+   ③ 관리자: [PDF로 교육기록 복구] — 부서가 받은 일지 PDF로 기록 · PDF를 서버에 넣음 */
+(function(){
+  var OBK = 'bm_edu_outbox';
+  function T(m, k){ try{ toast(m, k || 'info'); }catch(_){} }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
+  function today(){ try{ return todayStr(); }catch(_){ return new Date().toISOString().slice(0, 10); } }
+  function ob(){ try{ return JSON.parse(localStorage.getItem(OBK) || '[]') || []; }catch(_){ return []; } }
+  function obSave(a){
+    try{ localStorage.setItem(OBK, JSON.stringify(a)); }
+    catch(e){ try{ localStorage.setItem(OBK, JSON.stringify(a.map(function(x){ var y = Object.assign({}, x, { pdf: '', pdfDropped: !!x.pdf });
+      if(y.chem){ y.chem = JSON.parse(JSON.stringify(y.chem)); ['new', 'stop'].forEach(function(k){ if(y.chem[k] && y.chem[k].msdsFile) y.chem[k].msdsFile = { name: y.chem[k].msdsFile.name, size: y.chem[k].msdsFile.size }; }); }
+      return y; }))); }catch(_){} }
+    banner();
+  }
+  function obPut(c){ var a = ob().filter(function(x){ return x.id !== c.id; }); a.push(c); obSave(a); }
+  function obDrop(id){ obSave(ob().filter(function(x){ return x.id !== id; })); }
+  function post(op, b){ return window.BMAUTH ? BMAUTH.post(op, b) : Promise.resolve({ success: false, error: '서버 연결 없음' }); }
+
+  var cap = null, origSave = window.saveEduRecord, origUp = window.uploadPdfAndSendEmail;
+  if(typeof origSave === 'function') window.saveEduRecord = function(p){ if(cap) cap.params = Object.assign({}, p, { sigImgs: [], photos: [], sigsByDay: null }); return origSave.apply(this, arguments); };
+  var origPpeSave = window.ppeSaveRecordsBatch, origPpeUp = window.ppeSendEmailAll, origChemSave = window.chemSaveRecord, origChemUp = window.chemSendEmail;
+  if(typeof origPpeSave === 'function') window.ppeSaveRecordsBatch = function(persons, fname, sigs){
+    if(cap){ cap.kind = 'ppe'; cap.fileName = fname; cap.ppe = { persons: (persons || []).map(function(p){ return Object.assign({}, p, { sig: '' }); }), sigs: sigs || [] }; }
+    return origPpeSave.apply(this, arguments); };
+  if(typeof origPpeUp === 'function') window.ppeSendEmailAll = async function(persons, fname, b64){ if(cap) cap.pdf = b64 || ''; return origPpeUp.apply(this, arguments); };
+  if(typeof origChemSave === 'function') window.chemSaveRecord = function(d, fname){ if(cap){ cap.kind = 'chem'; cap.fileName = fname; cap.chem = JSON.parse(JSON.stringify(d || {})); } return origChemSave.apply(this, arguments); };
+  if(typeof origChemUp === 'function') window.chemSendEmail = async function(d, fname, b64){ if(cap){ cap.kind = 'chem'; cap.fileName = fname; cap.pdf = b64 || ''; } return origChemUp.apply(this, arguments); };
+  if(typeof origUp === 'function') window.uploadPdfAndSendEmail = async function(o){ if(cap && o){ cap.pdf = o.pdfBase64 || ''; cap.fileName = o.fileName || ''; } return origUp.apply(this, arguments); };
+
+  // 서버에 정말 들어갔는지 확인 (기록은 몇 초 뒤 들어오므로 몇 번 봄)
+  var KN = { edu: '교육일지', ppe: '보호구 지급수령증', chem: '화학물질 보고서' };
+  async function verify(c, opt){
+    opt = opt || {};
+    var kind = c.kind || 'edu', p = c.params || {}, ym = (c.ym || today()).slice(0, 7);
+    c.ym = ym; c.kind = kind;
+    var path = c.fileName ? (kind === 'ppe' ? '보호구/' : kind === 'chem' ? '화학물질/' : '교육일지/') + ym + '/' + c.fileName : '';
+    var q = kind === 'ppe' ? { kind: 'ppe', names: (c.ppe.persons || []).map(function(x){ return x.name; }).join('|'), dateStart: ((c.ppe.persons || [])[0] || {}).date || '', fileName: c.fileName }
+          : kind === 'chem' ? { kind: 'chem', fileName: c.fileName }
+          : { type: p.type, dept: p.dept, dateStart: p.dateStart, names: p.names };
+    q.pdfPath = path;
+    var r = null, tries = opt.tries || 6;
+    for(var i = 0; i < tries; i++){
+      await new Promise(function(z){ setTimeout(z, i ? 2500 : (opt.first || 4000)); });
+      try{ r = await post('edu.verify', q); }catch(_){ r = null; }
+      if(r && r.success && !r.missing.length && r.pdf !== false) break;
+      if(r && r.status === 401) break;
+    }
+    var ok = r && r.success && !r.missing.length && r.pdf !== false;
+    if(ok){ if(c.id) obDrop(c.id); if(!opt.quiet) T('서버 저장 확인 ✓ — ' + (kind === 'chem' ? '보건관리실 검토 목록' : '관리자 화면 · 부서현황') + '에 반영됩니다', 'ok'); return true; }
+    c.id = c.id || ('ob' + Date.now());
+    c.need = { rec: !r || !r.success || r.missing.length > 0, pdf: !r || !r.success || r.pdf === false };
+    c.at = c.at || new Date().toISOString();
+    c.why = !r ? '서버 응답 없음(인터넷)' : r.status === 401 ? '로그인 만료' : r.success ? [r.missing.length ? (kind === 'chem' ? '보고서 기록 없음' : '기록 ' + r.missing.length + '명 없음') : '', r.pdf === false ? 'PDF 없음' : ''].filter(Boolean).join(' · ') : (r.error || '서버 오류');
+    obPut(c);
+    if(!opt.quiet) T('⚠ ' + KN[kind] + '가 서버에 저장되지 않았습니다 (' + c.why + ') — 이 PC에 보관했습니다. 화면 아래 [다시 보내기]를 눌러 주세요', 'err');
+    return false;
+  }
+
+  function wrap(fn){
+    var orig = window[fn]; if(typeof orig !== 'function') return;
+    window[fn] = async function(){
+      var who = null, net = false;
+      try{ who = await post('whoami', {}); }catch(_){ net = true; }
+      if(net || !who || !who.success){
+        T(net ? '인터넷 연결이 끊겨 제출하지 않았습니다 — 연결을 확인하고 [PDF 저장]을 다시 누르세요 (작성 내용 · 서명은 그대로)'
+              : '로그인이 만료되어 제출하지 않았습니다 — 다시 로그인한 뒤 [PDF 저장]을 다시 누르세요 (작성 내용 · 서명은 그대로)', 'err');
+        try{ if(!net && window.BMAUTH && !document.getElementById('bm-login')) BMAUTH.showLogin(); else if(!net) document.getElementById('bm-login').style.display = 'flex'; }catch(_){}
+        return;
+      }
+      cap = {};
+      try{ return await orig.apply(this, arguments); }
+      finally{ var c = cap; cap = null; if(c && ((c.kind === 'ppe' && c.ppe) || (c.kind === 'chem' && c.chem) || (!c.kind && c.params && c.params.names))) verify(c); }
+    };
+  }
+  wrap('e1GenPDF'); wrap('e2GenPDF'); wrap('ppeGenAllPDF'); wrap('chemGenPDF');
+
+  // 미전송 보관함 띠
+  function banner(){
+    var a = ob(), el = document.getElementById('bm-outbox');
+    if(!a.length){ if(el) el.remove(); return; }
+    if(!el){ el = document.createElement('div'); el.id = 'bm-outbox';
+      el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;max-width:min(560px,calc(100vw - 24px));background:#FBE5E2;border:1.5px solid #C23B32;color:#7A1F18;border-radius:10px;padding:10px 12px;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.18)';
+      document.body.appendChild(el); }
+    el.innerHTML = '<b>⚠ 서버에 안 들어간 ' + (a.every(function(c){ return !c.kind || c.kind === 'edu'; }) ? '교육일지' : '제출 서류') + ' ' + a.length + '건</b> (이 PC에 보관 중)<div style="margin:6px 0;font-size:13px">' +
+      a.map(function(c){ var p = c.params || {}, k = c.kind || 'edu', lab = k === 'ppe' ? '보호구 지급수령증 ' + ((c.ppe.persons || [])[0] || {}).dept + ' ' + (c.ppe.persons || []).length + '명'
+          : k === 'chem' ? '화학물질 보고서 ' + (c.fileName || '').replace(/^유해화학물질보고서_|\.pdf$/g, '')
+          : (p.type || '') + ' ' + (p.dept || '') + ' ' + (p.dateStart || '') + ' ' + String(p.names || '').split('|').length + '명';
+        return '· ' + esc(lab) + ' — ' + esc(c.why || '') +
+        (c.pdf ? ' <a href="#" data-obpdf="' + esc(c.id) + '">PDF 받기</a>' : ''); }).join('<br>') + '</div>' +
+      '<button type="button" id="bm-ob-retry" style="padding:6px 12px;border-radius:6px;border:0;background:#C23B32;color:#fff;font-weight:700;cursor:pointer">다시 보내기</button> ' +
+      '<button type="button" id="bm-ob-hide" style="padding:6px 10px;border-radius:6px;border:1px solid #C23B32;background:#fff;color:#7A1F18;cursor:pointer">접기</button>';
+    el.querySelector('#bm-ob-retry').onclick = retry;
+    el.querySelector('#bm-ob-hide').onclick = function(){ el.style.display = 'none'; };
+    el.querySelectorAll('[data-obpdf]').forEach(function(x){ x.onclick = function(e){ e.preventDefault(); var c = ob().filter(function(o){ return o.id === x.getAttribute('data-obpdf'); })[0];
+      if(c && c.pdf){ var l = document.createElement('a'); l.href = c.pdf; l.download = c.fileName || '교육일지.pdf'; document.body.appendChild(l); l.click(); l.remove(); } }; });
+  }
+  var busy = false;
+  async function retry(){
+    if(busy) return; busy = true;
+    try{
+      var who = null; try{ who = await post('whoami', {}); }catch(_){}
+      if(!who || !who.success){ T('먼저 로그인한 뒤 [다시 보내기]를 눌러 주세요', 'err'); try{ BMAUTH.showLogin(); }catch(_){} return; }
+      var a = ob(), ok = 0;
+      for(var i = 0; i < a.length; i++){
+        var c = a[i];
+        T('다시 보내는 중… ' + (i + 1) + '/' + a.length, 'info');
+        var nd = c.need || { rec: true, pdf: true }, k = c.kind || 'edu';
+        if(nd.rec){ try{
+          if(k === 'ppe' && c.ppe) origPpeSave(c.ppe.persons, c.fileName, c.ppe.sigs || []);
+          else if(k === 'chem' && c.chem) origChemSave(c.chem, c.fileName);
+          else { window._bmLastEduSave = null; if(c.params && typeof origSave === 'function') origSave(c.params); }
+        }catch(_){} }
+        if(nd.pdf && c.pdf && c.fileName){ try{
+          if(k === 'chem' && typeof origChemUp === 'function') await origChemUp(c.chem || { new: {}, stop: {} }, c.fileName, c.pdf);
+          else if(typeof uploadPdfToGitHub === 'function') await uploadPdfToGitHub(c.pdf, c.fileName);
+          c.ym = today().slice(0, 7); }catch(_){} }
+        if(await verify(c, { quiet: true })) ok++;
+      }
+      T(ok === a.length ? '보관한 서류 ' + ok + '건을 모두 서버에 저장했습니다 ✓' : (a.length - ok) + '건은 아직 저장되지 않았습니다 — 보건관리자에게 알려 주세요', ok === a.length ? 'ok' : 'err');
+    } finally { busy = false; }
+  }
+  window.BMOUTBOX = { list: ob, retry: retry, verify: verify, _put: obPut };
+  setTimeout(banner, 1500);
+
+  // ③ 관리자: PDF로 교육기록 복구
+  function parseName(fn){
+    var m = String(fn || '').replace(/\.pdf$/i, '').match(/^(MSDS교육일지|특별안전보건교육일지)-(.+)-(.+?)-(\d{4}-\d{2}-\d{2})$/);
+    if(!m) return {};
+    var nm = m[3].replace(/외\d+명$/, '');
+    return { type: m[1] === 'MSDS교육일지' ? 'MSDS교육' : '특별안전보건교육', dept: m[2], names: nm, date: m[4], more: /외\d+명$/.test(m[3]) };
+  }
+  function openRecover(){
+    var old = document.getElementById('bm-recover'); if(old) old.remove();
+    var IN = 'width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #CFCBC2;border-radius:6px;font-size:14px';
+    var d = document.createElement('div'); d.id = 'bm-recover';
+    d.style.cssText = 'position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+    d.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:92vh;overflow:auto;padding:18px 20px">' +
+      '<b style="font-size:18px">PDF로 교육기록 복구</b><div style="font-size:13px;color:#5A5650;margin:6px 0 12px">부서가 작성은 했지만 서버에 안 들어간 일지 — 부서에서 받은 일지 PDF를 고르면 파일 이름으로 칸을 채웁니다. 확인 후 [복구]하면 교육이력대장(결재 · 부서현황)과 PDF 보관에 같이 들어갑니다.</div>' +
+      '<label style="display:block;margin-bottom:8px"><b>일지 PDF</b><input type="file" id="rc-file" accept="application/pdf,.pdf" style="' + IN + '"></label>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+      '<label><b>교육 종류</b><select id="rc-type" style="' + IN + '"><option>MSDS교육</option><option>특별안전보건교육</option></select></label>' +
+      '<label><b>교육부서</b><input id="rc-dept" style="' + IN + '"></label>' +
+      '<label><b>교육일</b><input id="rc-date" type="date" style="' + IN + '"></label>' +
+      '<label><b>교육시간</b><input id="rc-time" placeholder="예: 10:00~11:00(1시간)" style="' + IN + '"></label></div>' +
+      '<label style="display:block;margin-top:8px"><b>교육받은 사람</b> (여러 명은 쉼표)<input id="rc-names" style="' + IN + '"></label>' +
+      '<label style="display:block;margin-top:8px"><b>취급물질</b><input id="rc-chem" style="' + IN + '"></label>' +
+      '<div id="rc-msg" style="font-size:13px;margin-top:8px;color:#6E4A00"></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" id="rc-close" class="btn">닫기</button><button type="button" id="rc-go" class="btn btn-p">복구</button></div></div>';
+    document.body.appendChild(d);
+    var $ = function(id){ return d.querySelector('#' + id); }, dataUrl = '', fname = '';
+    $('rc-close').onclick = function(){ d.remove(); };
+    $('rc-file').onchange = function(){
+      var f = this.files && this.files[0]; if(!f) return; fname = f.name;
+      var x = parseName(f.name);
+      if(x.type){ $('rc-type').value = x.type; $('rc-dept').value = x.dept; $('rc-date').value = x.date; $('rc-names').value = x.names; }
+      $('rc-msg').textContent = x.type ? (x.more ? '파일 이름에 "외 N명"이 있습니다 — 나머지 이름도 쉼표로 넣어 주세요' : '파일 이름으로 채웠습니다 — PDF와 맞는지 확인하세요') : '파일 이름에서 못 읽었습니다 — 칸을 직접 채워 주세요';
+      var rd = new FileReader(); rd.onload = function(){ dataUrl = rd.result; }; rd.readAsDataURL(f);
+    };
+    $('rc-go').onclick = async function(){
+      var type = $('rc-type').value, dept = $('rc-dept').value.trim(), date = $('rc-date').value, names = $('rc-names').value.split(/[,，]/).map(function(s){ return s.trim(); }).filter(Boolean);
+      if(!dataUrl){ $('rc-msg').textContent = '일지 PDF를 골라 주세요'; return; }
+      if(!dept || !date || !names.length){ $('rc-msg').textContent = '부서 · 교육일 · 이름을 채워 주세요'; return; }
+      var fileName = (type === 'MSDS교육' ? 'MSDS교육일지' : '특별안전보건교육일지') + '-' + dept + '-' + (names.length === 1 ? names[0] : names[0] + '외' + (names.length - 1) + '명') + '-' + date + '.pdf';
+      if(fname && /\.pdf$/i.test(fname) && parseName(fname).type) fileName = fname;
+      this.disabled = true; $('rc-msg').textContent = '복구 중…';
+      var emp = {}; try{ (window.EMP || window.employees || []).forEach(function(e){ if(e && e.name) emp[e.name] = e; }); }catch(_){}
+      var params = { type: type, dept: dept, chem: $('rc-chem').value.trim(), dateStart: date, dateEnd: date, days: '1', time: $('rc-time').value.trim(),
+        names: names.join('|'), empNos: names.map(function(n){ return (emp[n] && (emp[n].empNo || emp[n].no)) || ''; }).join('|'), joinDates: names.map(function(n){ return (emp[n] && (emp[n].join || emp[n].joinDate)) || ''; }).join('|'),
+        sigCount: String(names.length), fileName: fileName };
+      try{ window._bmLastEduSave = null; origSave(params); }catch(e){ $('rc-msg').textContent = '기록 저장 오류: ' + e.message; this.disabled = false; return; }
+      try{ await uploadPdfToGitHub(dataUrl, fileName); }catch(e){ $('rc-msg').textContent = 'PDF 보관 오류: ' + e.message + ' — 기록은 들어갔을 수 있습니다'; }
+      var ok = await verify({ params: params, fileName: fileName, pdf: '' }, { quiet: true, first: 2500 });
+      $('rc-msg').innerHTML = ok ? '<b style="color:#3B7322">복구했습니다 ✓ — 결재 · 부서현황에서 확인하세요</b>' : '<b style="color:#A3302A">서버 확인이 안 됩니다 — 잠시 뒤 결재 목록을 새로고침해 보세요</b>';
+      if(ok){ try{ obSave(ob().filter(function(x){ return !(x.params && x.params.dept === dept && x.params.dateStart === date && x.params.names === params.names); })); }catch(_){} try{ if(window.apvRefreshIfOpen) apvRefreshIfOpen(); }catch(_){} }
+      this.disabled = false;
+    };
+  }
+  window.BMRECOVER = { open: openRecover, parse: parseName };
+  function addBtn(){
+    var pane = document.getElementById('adm-pane-apv');
+    if(!pane || document.getElementById('bm-rec-btn')) return;
+    var b = document.createElement('div');
+    b.style.cssText = 'display:flex;justify-content:flex-end;margin:0 0 8px';
+    b.innerHTML = '<button type="button" id="bm-rec-btn" class="btn" title="부서가 작성은 했지만 서버에 안 들어간 일지를 PDF로 복구">PDF로 교육기록 복구</button>';
+    pane.insertBefore(b, pane.firstChild);
+    b.querySelector('button').onclick = openRecover;
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addBtn); else addBtn();
+})();
+
+</script>
 </body>
 </html>
