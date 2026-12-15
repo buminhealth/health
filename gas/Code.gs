@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.85 (2026-12-03)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.88 (2026-12-15)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -170,6 +170,7 @@ function doPost(e) {
       case 'login':     result = login_(req); break;
       case 'whoami':    result = s ? { success: true, role: s.role, dept: s.dept || '', exp: s.exp, serverVersion: SERVER_VERSION }
                                    : { success: false, status: 401, error: '로그인 필요' }; break;
+      case 'edu.verify': result = requireLogin_(s) || eduVerify_(req, s); break;   // v21.87 일지 제출 뒤 서버에 정말 들어갔는지 확인
       case 'fs.get':    result = requireLogin_(s) || fsGet_(req, s); break;
       case 'fs.put':    result = requireLogin_(s) || fsPut_(req, s); break;
       case 'fs.trash':  result = requireAdmin_(s) || fsTrash_(req); break;
@@ -1066,6 +1067,33 @@ function getEduTemplate() {
 // ════════════════════════════════════════════════════════════════
 // 기록 저장 (교육 + 보호구) — 부서 토큰은 자기 부서로만 저장
 // ════════════════════════════════════════════════════════════════
+// v21.87 교육일지 제출 확인: 교육이력대장에 이름별 줄이 있는지 + PDF 파일이 드라이브에 있는지 (이름 목록은 요청한 것만 되돌림)
+function eduVerify_(req, s) {
+  const dept = String(req.dept || ''), type = String(req.type || ''), d0 = String(req.dateStart || '').slice(0, 10);
+  const names = String(req.names || '').split('|').map(x => x.trim()).filter(Boolean);
+  const pdfOk = () => { if (!req.pdfPath) return null; try { return !!getFile_(normPath_(String(req.pdfPath))); } catch (_) { return false; } };
+  const fn = String(req.fileName || '');
+  if (req.kind === 'ppe') {   // v21.88 보호구 지급수령증: 기록 파일(화면들이 읽음)에 사람별 줄
+    const rs = recJson_('records/ppe_records.json');
+    const missing = names.filter(n => !rs.some(r => String(r.name || '').trim() === n && ((fn && r.pdfFileName === fn) || String(r.dateStart || r.date || '').slice(0, 10) === d0)));
+    return { success: true, missing: missing, recorded: names.length - missing.length, pdf: pdfOk() };
+  }
+  if (req.kind === 'chem') {  // v21.88 화학물질 보고서: 기록 파일에 같은 PDF 이름 보고서
+    const has = !!fn && recJson_('records/chem_records.json').some(r => r && r.filename === fn && !r._deleted && !r.deleted);
+    return { success: true, missing: has ? [] : ['보고서'], recorded: has ? 1 : 0, pdf: pdfOk() };
+  }
+  if (s.role === 'dept' && !sameDept_(dept, s.dept)) return { success: false, status: 403, error: '다른 부서 기록' };
+  const sheet = SS.getSheetByName('교육이력대장');
+  const have = new Set();
+  if (sheet && sheet.getLastRow() >= 2) {
+    const v = sheet.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).trim()), ci = k => h.indexOf(k);
+    v.slice(1).forEach(r => { if (String(r[ci('교육구분')]).trim() === type && String(r[ci('교육시작일')]).slice(0, 10) === d0 && sameDept_(r[ci('교육부서')], dept)) have.add(String(r[ci('성명')]).trim()); });
+  }
+  // v21.88 기록 파일(결재 · 부서현황 화면이 읽음)에도 있어야 함
+  const js = recJson_('records/edu_records.json').filter(r => r && String(r.type || '') === type && String(r.dateStart || '').slice(0, 10) === d0 && sameDept_(r.dept, dept)).map(r => String(r.name || '').trim());
+  const missing = names.filter(n => !have.has(n) || js.indexOf(n) < 0);
+  return { success: true, missing: missing, recorded: names.length - missing.length, pdf: pdfOk(), sheetOnly: names.filter(n => have.has(n) && js.indexOf(n) < 0).length };
+}
 function saveRecord(p, s) {
   if (s.role === 'dept' && !sameDept_(p.dept, s.dept)) {
     return { success: false, status: 403, error: '다른 부서 기록은 저장할 수 없습니다' };
@@ -3565,8 +3593,11 @@ function aiOp_(req, s) {
     }
     case 'ai.judge':   // 직접 입력 · 고친 값으로 다시 판정 (AI 없이)
       return { success: true, draft: aiJudge_(req.data || {}) };
-    case 'ai.apply':
-      return aiApply_(req);
+    case 'ai.apply': {   // v21.86 부서 신규사용 보고서 MSDS를 AI 검토 → 시트 반영하면 그 보고서도 승인(대장 적용)
+      const r = aiApply_(req);
+      if (r && r.success) { try { r.ledger = aiLedgerAuto_(req, r.mode === 'revise' ? String(req.target || '') : ''); } catch (e) { r.ledger = { error: String(e && e.message || e) }; } }
+      return r;
+    }
   }
   return { success: false, error: 'unknown op: ' + req.op };
 }
@@ -3611,6 +3642,24 @@ function chemBlock_(sheet, name) {
 
 // 승인: chemicals 시트에 새 제품 추가 (첫 줄 = 제품 정보 + 첫 성분, 다음 줄 = 성분만)
 //  mode 'revise' + target: 기존 제품 묶음을 새 내용으로 바꿈 (이전 줄은 '개정이력' 시트에 보관)
+// v21.86 시트 반영한 MSDS가 부서 신규사용 보고서 첨부면 → 그 보고서 승인(신규사용 · 중단 대장 적용). 반환 null = 보고서 첨부 아님
+function aiLedgerAuto_(req, target) {
+  const path = req.path ? normPath_(req.path) : '';
+  if (path.indexOf('records/chem_msds/신규_') !== 0) return null;
+  const fname = path.slice('records/chem_msds/'.length), orig = fname.replace(/^신규_\d+_/, '');
+  let dept = ''; try { const f = getFile_(path); dept = f ? (JSON.parse(f.getDescription() || '{}').dept || '') : ''; } catch (_) {}
+  if (!clLedgerFrom_()) return { skipped: '신규사용 · 중단 대장을 아직 시작하지 않아 보고서 승인은 건너뜀' };
+  const dec = clLedgerDecisions_();
+  const pend = clLedgerReports_().filter(r => !dec[r.recordId] && r.isNew && String(r.submitted || '') >= clLedgerFrom_())
+    .filter(r => !dept || sameDept_(r.newDept || r.dept || '', dept));
+  const nm = clLedgerNormName_(String((req.data || {}).product && req.data.product.name || ''));
+  const byFile = pend.filter(r => String(r.newMsdsFileName || '') === orig);
+  const byName = pend.filter(r => { const k = clLedgerNormName_(r.newProduct || r.product || ''); return k && (k === nm || (target && k === clLedgerNormName_(target))); });
+  const hit = (byFile.length ? byFile : byName).sort((a, b) => String(b.submitted).localeCompare(String(a.submitted)))[0];
+  if (!hit) return { skipped: '이 MSDS와 맞는 반영 대기 신규사용 보고서가 없음 (이미 처리했거나 대장 시작 전 보고서)' };
+  const x = clLedgerApprove_({ recordId: hit.recordId }, '보건관리자 (AI 검토 · 시트 반영 = 승인)');
+  return x && x.success ? { approved: true, recordId: hit.recordId, docNo: hit.docNo || '', product: hit.newProduct || hit.product || '' } : { error: (x && x.error) || '보고서 승인 실패' };
+}
 function aiApply_(req) {
   const d = req.data || {};
   const p = d.product || {};
