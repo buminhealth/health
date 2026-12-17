@@ -627,7 +627,8 @@ if (window.tailwind) tailwind.config = { theme: { extend: { colors: { emerald: {
   50:'#F2F8EC',100:'#E2F0D5',200:'#C5E2AB',300:'#A3D07C',400:'#84C058',
   500:'#4A8F2C',600:'#43812A',700:'#3B7423',800:'#2D581B',900:'#1F3D13' } } } } };
 </script>
-<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" rel="stylesheet">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.css" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -3640,6 +3641,19 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
   var BTN_P = 'padding:7px 12px;border-radius:7px;border:0;background:#67AF28;color:#fff;font-weight:700;font-size:12px;cursor:pointer';
   var BOX = 'border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:12px;background:#fff';
   var NH_COLORS = { '회신대기':'#b45309', '이메일없음':'#A3302A', '취급-교육대기':'#1d4ed8', '취급-교육완료':'#3F7518', '미취급':'#5A5650' };
+  // v21.91 메일 발송 칸: 부서장 · 관리자 보낸 날 / 확인 전에 교육일지가 있어 안 보냄 / 부서장 이메일 없음
+  var nhMail = window.BMNHMAIL = function(o, plain){
+    var md = function(v){ v = String(v || '').slice(5, 10); return v ? v.replace('-', '/') : ''; };
+    var p = [];
+    if(o['최초발송']) p.push('부서장 ' + md(o['최초발송']));
+    if(o['관리자알림']) p.push('관리자 ' + md(o['관리자알림']));
+    var t, c = '#334155';
+    if(p.length) t = p.join(' · ');
+    else if(/메일 보내지 않음/.test(o['회신메모'] || '') || (o['교육일지제출일'] && o['상태'] === '취급-교육완료')){ t = '안 보냄 (일지 있음)'; c = '#3F7518'; }
+    else if(o['상태'] === '이메일없음'){ t = '부서장 이메일 없음'; c = '#A3302A'; }
+    else t = '-';
+    return plain ? t : '<span style="color:' + c + '">' + String(t).replace(/[&<>]/g, '') + '</span>';
+  };
   var parsed = null;
   var nhPromise = null;
 
@@ -4066,7 +4080,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     var cell = 'padding:5px 6px;border:1px solid #e2e8f0;white-space:nowrap';
     // v21.8 골라서 삭제 (삭제됨 보기에서는 되살리기)
     var th = '<th style="' + cell + ';background:#f8fafc;width:34px"><input type="checkbox" id="staff-nh-all" aria-label="보이는 목록 전체 선택" style="width:18px;height:18px"></th>' +
-      ['상태','부서','이름','입사일','교육기한','최초발송','재알림','회신일시','취급','교육일지',delView ? '삭제일시' : ''].map(function(h){
+      ['상태','부서','이름','입사일','알림일','교육기한','메일 발송','재알림','회신일시','취급','교육일지',delView ? '삭제일시' : ''].map(function(h){
         return '<th style="' + cell + ';background:#f8fafc">' + h + '</th>';
       }).join('');
     out.innerHTML =
@@ -4075,20 +4089,22 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         (delView ? '<button id="staff-nh-restore" style="' + BTN + '">선택 되살리기</button>'
                  : '<button id="staff-nh-del" style="' + BTN + ';background:#A3302A;border-color:#A3302A;color:#fff">선택 삭제</button>') +
         '<button id="staff-nh-clear" style="' + BTN + '">선택 해제</button></div>' +
-      '<table style="border-collapse:collapse;font-size:12px;width:100%"><tr>' + th + '</tr>' + list.map(function(o, i){
+      '<div class="ui-dt-wrap"><table class="ui-dt" style="border-collapse:collapse;font-size:12px;width:100%"><tr>' + th + '</tr>' + list.map(function(o, i){
       var can = o['상태'] === '회신대기' || o['상태'] === '이메일없음';
       var td = function(v){ return '<td style="' + cell + '">' + esc(v) + '</td>'; };
       return '<tr><td style="' + cell + ';text-align:center"><input type="checkbox" data-nhsel="' + i + '" aria-label="' + esc(o['이름']) + ' 선택" style="width:18px;height:18px"></td>' +
-        '<td style="' + cell + ';font-weight:800;color:' + (NH_COLORS[o['상태']] || (delView ? '#8B8780' : '#334155')) + '">' + esc(o['상태']) +
+        '<td style="' + cell + '"><span class="ui-badge ' + ({ '회신대기': 'warn', '이메일없음': 'bad', '취급-교육대기': '', '취급-교육완료': 'ok', '미취급': '' }[o['상태']] || '') + '" style="' + (o['상태'] === '취급-교육대기' ? 'background:var(--ui-info-bg);color:var(--ui-info)' : '') + '">' + esc(o['상태']) + '</span>' +
           (delView && o['삭제전상태'] ? ' <span style="font-weight:400;color:#5A5650">(' + esc(o['삭제전상태']) + ')</span>' : '') +
           (overdue(o) ? ' <span style="color:#A3302A">기한초과</span>' : '') + '</td>' +
-        td(o['부서']) + '<td style="' + cell + '">' + esc(o['이름']) + (o['구분'] === '부서이동' ? ' <span style="font-size:11px;font-weight:700;color:#2B4C7E;background:#E8EFF8;padding:1px 6px;border-radius:4px" title="' + esc(o['이전부서']) + '에서 이동 · 입사일 칸은 이동일">부서이동</span>' : '') + '</td>' + td(o['입사일']) + td(o['교육기한']) + td((o['최초발송'] || '').slice(0, 10)) +
+        td(o['부서']) + '<td style="' + cell + '">' + esc(o['이름']) + (o['구분'] === '부서이동' ? ' <span style="font-size:11px;font-weight:700;color:#2B4C7E;background:#E8EFF8;padding:1px 6px;border-radius:4px" title="' + esc(o['이전부서']) + '에서 이동 · 입사일 칸은 이동일">부서이동</span>' : '') + '</td>' + td(o['입사일']) + td((o['생성일시'] || '').slice(0, 10)) +
+        '<td style="' + cell + ';font-weight:700' + (overdue(o) ? ';color:#A3302A' : '') + '">' + esc(o['교육기한']) + '</td>' +
+        '<td style="' + cell + '" title="' + esc(o['회신메모'] || '') + '">' + nhMail(o) + '</td>' +
         td(o['재알림횟수'] && o['재알림횟수'] !== '0' ? o['재알림횟수'] + '회' : '') + td((o['회신일시'] || '').slice(0, 10)) +
         td(o['취급여부']) +
         td(o['교육일지제출일']) +
         (delView ? td((o['삭제일시'] || '').slice(0, 16)) :
         '<td style="' + cell + '">' + (can ? '<button data-nh="' + esc(o['알림ID']) + '" style="' + BTN + '">재발송</button>' : '') + '</td>') + '</tr>';
-    }).join('') + '</table>';
+    }).join('') + '</table></div>';
     var boxes = [].slice.call(out.querySelectorAll('input[data-nhsel]')), allBox = document.getElementById('staff-nh-all');
     var picked = function(){ return boxes.filter(function(b){ return b.checked; }).map(function(b){ return list[+b.getAttribute('data-nhsel')]; }); };
     var sync = function(){
@@ -5729,7 +5745,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.88';
+  var SERVER_EXPECT = 'v21.91';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -5757,13 +5773,17 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     return Object.keys(m).map(function(k){ return m[k]; });
   }
   function badge(cat){ var el = document.getElementById('adm-nav-' + cat + '-badge'); return el ? (parseInt(el.textContent, 10) || 0) : 0; }
+  function nhRecentOf(list){   // v21.91 최근 14일 안에 발견(알림 줄 생김)
+    var since = new Date(Date.now() + 9 * 3600e3 - 14 * 86400e3).toISOString().slice(0, 10);
+    return (list || []).filter(function(o){ return o['상태'] !== '삭제됨' && String(o['생성일시'] || '').slice(0, 10) >= since; });
+  }
   function nhBadge(list){
     nhLoaded = true;
     var n = (list || []).filter(function(o){ return NH_WAIT.indexOf(o['상태']) >= 0; }).length;
     var el = document.getElementById('adm-nav-nh-badge');
     if(el) el.textContent = n ? (n > 99 ? '99+' : String(n)) : '';
     var st = document.getElementById('nh-stat');
-    if(st) st.textContent = '회신 대기 ' + n + '명 · 전체 ' + (list || []).length + '건';
+    if(st) st.textContent = '회신 대기 ' + n + '명 · 최근 14일 발견 ' + nhRecentOf(list).length + '명 · 전체 ' + (list || []).length + '건';
     return n;
   }
   function nhBadgeN(n, total){
@@ -5821,8 +5841,8 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       '<div class="adm-kpi dash-kpis">' +
         kpi('결재 대기', wait.length, '건', '대상자 ' + people + '명', wait.length ? 'hot' : '', 'apv-pending') +
         kpi('반려', rj.length, '건', '부서 다시 작성 대기', rj.length ? 'bad' : '', 'apv-rejected') +
-        '<span id="dash-k-edu">' + kpi('교육 미이수', '…', '명', '계산 중', '', 'edu') + '</span>' +
-        '<span id="dash-k-nh">' + kpi('신규입사 회신 대기', '…', '명', '불러오는 중', '', 'nh') + '</span>' +
+        '<span id="dash-k-edu">' + kpi('교육 미이수', '<i class="ui-skel-kpi" aria-hidden="true"></i>', '명', '계산 중', '', 'edu') + '</span>' +
+        '<span id="dash-k-nh">' + kpi('신규입사 회신 대기', '<i class="ui-skel-kpi" aria-hidden="true"></i>', '명', '불러오는 중', '', 'nh') + '</span>' +
         kpi('새 화학물질 보고서', badge('chem'), '건', '확인 안 한 보고서', badge('chem') ? 'hot' : '', 'chem') +
         kpi('새 보호구 지급', badge('ppe'), '건', '확인 안 한 기록', '', 'ppe') +
       '</div>' +
@@ -5841,7 +5861,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     // v21.26 서버가 부서별 이수율 · 신규입사 대기 목록도 같이 주면 그것으로 카드를 채움 (요청 3개 → 1개)
     var today$ = post('dash.today', {});
     var eduFrom = today$.then(function(r){ return r && r.success && r.depts ? { success: true, depts: r.depts } : post('edu.status', {}); });
-    var nhFrom = today$.then(function(r){ return r && r.success && r.nhWait ? { success: true, wait: r.nhWait, total: r.nhTotal } : post('nh.list', {}); });
+    var nhFrom = today$.then(function(r){ return r && r.success && r.nhWait && r.nhRecent ? { success: true, wait: r.nhWait, total: r.nhTotal, recent: r.nhRecent } : post('nh.list', {}); });
     today$.then(function(r){
       if(my !== seq) return;
       var box = document.getElementById('dash-today');
@@ -5890,12 +5910,20 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       if(!r.success){ box.innerHTML = '<div class="dash-empty">' + esc(r.error || '불러오지 못했습니다') + '</div>'; k.innerHTML = kpi('신규입사 회신 대기', '-', '', '서버 확인 필요', '', 'nh'); bind(k); return; }
       var data = r.wait ? r.wait : r.data;
       var n = r.wait ? nhBadgeN(r.wait.length, r.total) : nhBadge(r.data);
-      k.innerHTML = kpi('신규입사 회신 대기', n, '명', '교육 기한 입사 후 3일', n ? 'hot' : '', 'nh');
+      var recent = r.recent || nhRecentOf(r.data).reverse();   // v21.91 최근 14일 발견 (일지가 있어 메일 안 보낸 사람 포함)
+      k.innerHTML = kpi('신규입사 회신 대기', n, '명', '최근 14일 발견 ' + recent.length + '명 · 기한 입사 후 3일', n ? 'hot' : (recent.length ? 'on' : ''), 'nh');
       var list = data.filter(function(o){ return NH_WAIT.indexOf(o['상태']) >= 0; }).reverse().slice(0, 5);
-      box.innerHTML = list.length ? list.map(function(o){
+      var seen = {}; list.forEach(function(o){ seen[o['부서'] + '|' + o['이름']] = 1; });
+      var fresh = recent.filter(function(o){ return !seen[o['부서'] + '|' + o['이름']]; }).slice(0, 5);
+      var mailTxt = function(o){ return window.BMNHMAIL ? ' · 메일 ' + esc(BMNHMAIL(o, true)) : ''; };
+      box.innerHTML = (list.length ? list.map(function(o){
         var over = o['교육기한'] && today > o['교육기한'];
-        return row(esc(o['상태']), over ? 'rj' : 'wait', esc(o['부서']) + ' · ' + esc(o['이름']), (o['구분'] === '부서이동' ? '부서이동 ' : '입사 ') + esc(o['입사일']) + (o['교육기한'] ? ' · 교육 기한 ' + esc(o['교육기한']) + (over ? ' (초과)' : '') : ''), 'nh');
-      }).join('') : '<div class="dash-empty">회신을 기다리는 신규 입사자가 없습니다.</div>';
+        return row(esc(o['상태']), over ? 'rj' : 'wait', esc(o['부서']) + ' · ' + esc(o['이름']), (o['구분'] === '부서이동' ? '부서이동 ' : '입사 ') + esc(o['입사일']) + (o['교육기한'] ? ' · 교육 기한 ' + esc(o['교육기한']) + (over ? ' (초과)' : '') : '') + (o['생성일시'] ? mailTxt(o) : ''), 'nh');
+      }).join('') : '<div class="dash-empty">회신을 기다리는 신규 입사자가 없습니다.</div>') +
+        (fresh.length ? '<div class="dash-sub" style="margin:10px 0 2px;padding:0 14px;font-size:12px;font-weight:700;color:#5A5650">최근 14일 새로 발견</div>' + fresh.map(function(o){
+          return row(esc(o['상태']), o['상태'] === '취급-교육완료' ? 'ok' : 'wait', esc(o['부서']) + ' · ' + esc(o['이름']),
+            (o['구분'] === '부서이동' ? '부서이동 ' : '입사 ') + esc(o['입사일']) + ' · 발견 ' + esc(String(o['생성일시'] || '').slice(5, 10)) + (o['교육기한'] ? ' · 교육 기한 ' + esc(o['교육기한']) : '') + mailTxt(o), 'nh');
+        }).join('') : '');
       bind(box); bind(k);
     });
   }
@@ -8250,7 +8278,7 @@ function chemCollect(){
 /* ── 미리보기/PDF용 HTML 빌더 (e1·e2와 폰트·크기·정렬 통일) ── */
 function chemBuildHTML(d){
   const N='#1c3557', LB='#e8ecf2', BD='#b0bece';
-  const FF = `'Nanum Gothic','나눔고딕','Malgun Gothic',sans-serif`;
+  const FF = `'Pretendard Variable','Pretendard','Nanum Gothic','Malgun Gothic',sans-serif`;
   const cellL = `border:1px solid ${BD};padding:10px 11px;background:#f7f8fa;font-weight:700;color:${N};font-size:12px;vertical-align:middle;line-height:1.5;font-family:${FF}`;
   const cellV = `border:1px solid ${BD};padding:10px 12px;font-size:12px;font-weight:400;vertical-align:middle;line-height:1.5;font-family:${FF};color:#1a1a2e`;
   const cellMute = `border:1px solid ${BD};padding:10px 12px;font-size:12px;font-weight:400;color:#94a3b8;text-align:center;vertical-align:middle;line-height:1.5;font-family:${FF}`;
@@ -12298,7 +12326,7 @@ async function apvGenApprovalPdf(groups, stampPng){
 
   // HTML로 결재 확인서 빌드 (Nanum Gothic CSS 폰트 활용)
   const N = '#1c3557', LB = '#e8ecf2', BD = '#b0bece';
-  const FF = `'Nanum Gothic','나눔고딕','Malgun Gothic',sans-serif`;
+  const FF = `'Pretendard Variable','Pretendard','Nanum Gothic','Malgun Gothic',sans-serif`;
 
   const rowsHtml = groups.map((g, idx) => {
     const typeShort = (g.type||'').includes('MSDS') ? 'MSDS교육' : '특별교육';
@@ -13136,7 +13164,7 @@ function ppeBuildLedgerHTML(persons){
     border:'#b0bece', borderHd:'#8398b0',
     txt:'#1a1a2e', txtSub:'#3d4f6a', txtGray:'#6b7b8d', sigBg:'#fafcff'
   };
-  const FF  = `'Nanum Gothic','나눔고딕','Malgun Gothic',sans-serif`;
+  const FF  = `'Pretendard Variable','Pretendard','Nanum Gothic','Malgun Gothic',sans-serif`;
   const LBL = `background:${P.bgHead};border:1.2px solid ${P.borderHd};padding:10px 11px;font-weight:700;font-size:12px;text-align:center;color:${P.navy};vertical-align:middle;line-height:1.5;font-family:${FF}`;
   const VAL = `background:${P.bgWhite};border:1.2px solid ${P.border};padding:10px 12px;font-size:12px;font-weight:400;color:${P.txt};vertical-align:middle;line-height:1.5;font-family:${FF}`;
 
@@ -14258,7 +14286,7 @@ function buildEduPreviewHTML(group, currentRecordId, opts){
     sigBg:   '#fafcff',
     accent:  '#c8372d'
   };
-  const FF = `'Nanum Gothic','나눔고딕','Malgun Gothic',sans-serif`;
+  const FF = `'Pretendard Variable','Pretendard','Nanum Gothic','Malgun Gothic',sans-serif`;
   const isE2 = (group.type||'').includes('MSDS');
   const title = isE2 ? 'MSDS 교육일지' : '특별안전보건교육일지';
   const subTitle = isE2 ? '산업안전보건법 시행규칙 제28조 별표4' : '산업안전보건법 제29조 / 시행규칙 제26조 별표5';
@@ -14473,7 +14501,7 @@ function buildEduPreviewHTML(group, currentRecordId, opts){
 /* ── 보호구 지급수령증 PDF 형태 HTML (실제 PDF와 100% 동일) ── */
 function buildPpePreviewHTML(record){
   const N='#1c3557', LB='#e8ecf2', BD='#b0bece';
-  const FF = `'Nanum Gothic','나눔고딕','Malgun Gothic',sans-serif`;
+  const FF = `'Pretendard Variable','Pretendard','Nanum Gothic','Malgun Gothic',sans-serif`;
   const t = `border:1.2px solid ${BD}`;
   const lbl = `background:${LB};${t};padding:9px 12px;font-weight:700;color:${N};font-size:11px;text-align:center;vertical-align:middle;font-family:${FF}`;
   const val = `background:#fff;${t};padding:9px 12px;font-size:12px;vertical-align:middle;font-family:${FF}`;
@@ -25008,6 +25036,362 @@ window.BMPPE = (function(){
     b.querySelector('button').onclick = openRecover;
   }
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addBtn); else addBtn();
+})();
+
+/* v21.90 부서 PC에 남은 옛 기록 자동 정리 (부서 로그인 때 PC마다 1번)
+   ① 이 PC에만 있고 서버에 없는 우리 부서 기록 → 서버로 올림 (같은 사람 · 교육 · 날짜가 이미 있으면 빼고, 관리자가 지운 것도 빼고)
+   ② 이 PC의 우리 부서 기록을 서버 것으로 바꿈 (다른 부서 기록 · 방금 낸 것 · 미전송 보관함은 그대로) */
+(function(){
+  var CATS = [['edu', 'records/edu_records.json'], ['ppe', 'records/ppe_records.json'], ['chem', 'records/chem_records.json']];
+  var sp = function(x){ return String(x || '').replace(/\s+/g, ''); };
+  var running = false;
+  async function cleanOnce(){
+    if(running) return false;
+    var s = window.BMAUTH && BMAUTH.session && BMAUTH.session();
+    if(!s || s.role !== 'dept' || !s.dept) return false;
+    var flag = 'bm_v2190_clean_' + s.dept;
+    try{ if(localStorage.getItem(flag)) return true; }catch(_){ return true; }
+    if(typeof readGitHubJSON !== 'function') return false;
+    running = true;
+    try{
+      var who = await BMAUTH.post('whoami', {});   // 서버가 아는 실제 로그인이 이 부서일 때만
+      if(!who || !who.success || who.role !== 'dept' || sp(who.dept) !== sp(s.dept)) return false;
+      try{ localStorage.removeItem('bm_v214_merged_' + s.dept); }catch(_){}
+      var merged = await BMAUTH.mergeLocal();   // ① (v21.89 중복 막기 포함)
+      if(!merged) return false;                 // 서버 연결 실패 → 다음 접속 때 다시
+      var me = sp(s.dept), changed = 0;
+      for(var i = 0; i < CATS.length; i++){
+        var cat = CATS[i][0], key = 'bm_' + cat + '_records';
+        var r = await readGitHubJSON(CATS[i][1]);
+        if(!r || !r.data) return false;
+        var server = Array.isArray(r.data) ? r.data : (r.data.records || []);
+        try{ if(window.BM && BM.filterTombstoned) server = BM.filterTombstoned(server, cat); }catch(_){}
+        server = server.filter(function(x){ return x && sp(x.dept) === me; });
+        var local = []; try{ local = JSON.parse(localStorage.getItem(key) || '[]'); }catch(_){}
+        if(!Array.isArray(local)) local = (local && local.records) || [];
+        var now = Date.now();
+        var keep = local.filter(function(x){ return !x || sp(x.dept) !== me || (x._localSavedAt && now - x._localSavedAt < 120000); });
+        var ids = new Set(keep.map(function(x){ return x && x.recordId; }).filter(Boolean));
+        var next = keep.concat(server.filter(function(x){ return !ids.has(x.recordId); }));
+        changed += Math.abs(local.length - next.length);
+        try{ localStorage.setItem(key, JSON.stringify(next)); }catch(_){ return false; }
+      }
+      localStorage.setItem(flag, new Date().toISOString());
+      return true;
+    } catch(e){ return false; }
+    finally{ running = false; }
+  }
+  window.BMCLEAN = { run: cleanOnce };
+  var tries = 0, t = setInterval(function(){ tries++; cleanOnce().then(function(done){ if(done) clearInterval(t); }); }, 6000);
+})();
+
+</script>
+<style id="ui92">
+/* ═══ v21.92 화면 공통 (글꼴 Pretendard · 버튼 · 상태 배지 · 표 · 스켈레톤 · 토스트 · 모달/바텀시트 · 사이드바) ═══
+   기존 화면 구조는 그대로 두고 겉모양 · 상호작용만 한 곳에서 맞춤 (뒤에 있어 앞의 스타일보다 우선) */
+:root{
+  --ui-font:'Pretendard Variable','Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','맑은 고딕',sans-serif;
+  --ui-brand:#4C8A1D; --ui-brand-ink:#345C12; --ui-brand-50:#F2F8EC;
+  --ui-ink:#1E1E1C; --ui-ink2:#5A5650; --ui-line:#DDDBD5; --ui-surface:#fff; --ui-page:#F5F5F2;
+  --ui-ok-bg:#E2F0D5; --ui-ok:#2D581B;
+  --ui-wait-bg:#FDF0D5; --ui-wait:#7A4B00;
+  --ui-info-bg:#E4ECF5; --ui-info:#2B4C7E;
+  --ui-bad-bg:#FBE5E2; --ui-bad:#A3302A;
+  --ui-mute-bg:#EEEDEA; --ui-mute:#5A5650;
+  --ui-focus:0 0 0 3px rgba(76,138,29,.35);
+  --ui-r:6px;
+}
+/* 글꼴: 화면 전체 Pretendard (아이콘 · 고정폭 코드 · 서명 이미지 제외) */
+html,body,button,input,select,textarea,.btn,.btn-sm,.fc,.pi,.toast,.modal,.bm-lg-box{font-family:var(--ui-font)!important}
+body{-webkit-font-smoothing:antialiased;letter-spacing:-.005em}
+code,pre,kbd,samp{font-family:ui-monospace,SFMono-Regular,Consolas,monospace!important}
+table{font-variant-numeric:tabular-nums}
+
+/* 기본 버튼: 누를 수 있는 상태 · 키보드 초점 · 사용할 수 없음 */
+button,.btn,[role="button"]{touch-action:manipulation}
+button:focus-visible,.btn:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:none!important;box-shadow:var(--ui-focus)!important}
+button:not(:disabled):active,.btn:not(:disabled):active{transform:translateY(1px)}
+button:disabled,.btn:disabled,button[aria-disabled="true"]{opacity:.5;cursor:not-allowed!important}
+@media (hover:hover){button:not(:disabled):hover{filter:brightness(.97)}}
+@media (max-width:640px){.adm-card-body button,.dash-card button,.modal button{min-height:38px}}
+
+/* 상태 배지: 하나의 모양 · 다섯 가지 뜻 (완료 · 대기 · 안내 · 문제 · 해당 없음) */
+.apv-st,.ui-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 7px;border-radius:999px;font-size:12px;font-weight:700;line-height:18px;white-space:nowrap;background:var(--ui-mute-bg);color:var(--ui-mute)}
+.apv-st::before,.ui-badge::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.apv-st.ok,.ui-badge.ok{background:var(--ui-ok-bg);color:var(--ui-ok)}
+.apv-st.wait,.ui-badge.wait{background:var(--ui-info-bg);color:var(--ui-info)}
+.ui-badge.warn{background:var(--ui-wait-bg);color:var(--ui-wait)}
+.apv-st.rj,.ui-badge.bad{background:var(--ui-bad-bg);color:var(--ui-bad)}
+
+/* 데이터 표 (관리자 목록): 머리글 고정 · 줄 강조 · 넓으면 가로 스크롤 */
+.ui-dt-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--ui-line);border-radius:var(--ui-r);background:#fff}
+.ui-dt{border-collapse:separate!important;border-spacing:0;width:100%;font-size:12.5px}
+.ui-dt th{position:sticky;top:0;z-index:1;background:#F7F6F3!important;color:var(--ui-ink2);font-weight:700;text-align:left;border:0!important;border-bottom:1px solid var(--ui-line)!important}
+.ui-dt td{border:0!important;border-bottom:1px solid #ECEBE7!important}
+.ui-dt tr:last-child td{border-bottom:0!important}
+.ui-dt tbody tr:hover td,.ui-dt tr:hover td{background:#FAFAF7}
+.adm-tbl tr:hover td,.lg-tbl tbody tr:hover td,.dv-tbl tr:hover td,.fd-t tr:hover td,.ra-tbl tbody tr:hover td{background:#FAFAF7}
+
+/* 스켈레톤: '불러오는 중…' 자리에 자리표시 줄 (글자는 그대로 · 화면읽기 가능) */
+.ui-loading{position:relative;color:var(--ui-ink2)!important;padding-bottom:56px!important}
+.ui-loading::after{content:'';position:absolute;left:0;right:14%;bottom:12px;height:38px;
+  background:linear-gradient(#E4E2DC,#E4E2DC) 0 0/100% 8px no-repeat,linear-gradient(#E4E2DC,#E4E2DC) 0 15px/82% 8px no-repeat,linear-gradient(#E4E2DC,#E4E2DC) 0 30px/58% 8px no-repeat;
+  animation:ui-pulse 1.2s ease-in-out infinite}
+.dash-empty.ui-loading::after,.dv-empty.ui-loading::after{left:16px}
+@keyframes ui-pulse{0%,100%{opacity:1}50%{opacity:.45}}
+.ui-skel-kpi{display:inline-block;width:2.2em;height:.9em;border-radius:4px;background:#ECEBE7;vertical-align:middle;animation:ui-pulse 1.2s ease-in-out infinite}
+
+/* 토스트: 겹치지 않게 쌓음 · 오른쪽 아래 (휴대폰은 아래 가운데) */
+/* v21.93 PC도 오른쪽 위 (아래쪽은 [다음 단계] · AI 도우미 버튼 자리) */
+#ui-toasts{position:fixed;right:20px;top:calc(var(--bm-top,64px) + 12px);z-index:100001;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;max-width:min(420px,calc(100vw - 32px))}
+#ui-toasts .toast{position:static!important;inset:auto!important;margin:0;pointer-events:auto;display:flex;align-items:flex-start;gap:8px;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:600;line-height:1.45;box-shadow:0 6px 20px rgba(20,30,15,.18);text-align:left;animation:ti .2s ease-out}
+#ui-toasts .toast::before{content:'';width:8px;height:8px;border-radius:50%;margin-top:6px;flex:none;background:rgba(255,255,255,.85)}
+#ui-toasts .toast.ok{background:var(--ui-brand-ink)}
+#ui-toasts .toast.err{background:var(--ui-bad)}
+#ui-toasts .toast.info{background:#2E3A2A}
+#ui-toasts .toast.out{opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s}
+/* 휴대폰: 위쪽에 (아래 메뉴 · 바텀시트 버튼을 가리지 않음) */
+@media (max-width:640px){#ui-toasts{left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));bottom:auto;align-items:stretch;max-width:none}}
+
+/* 모달: 둥근 모서리 · 그림자 통일 / 휴대폰(640px 이하)은 아래에서 올라오는 바텀시트 */
+.modal,.ui-dlg{border-radius:12px}
+@media (max-width:640px){
+  .ov,.ui-sheet-ovl{align-items:flex-end!important;justify-content:stretch!important;padding:0!important}
+  .ov>.modal,.ui-sheet{width:100%!important;max-width:none!important;margin:0!important;border-radius:16px 16px 0 0!important;max-height:92vh!important;max-height:92dvh!important;overflow-y:auto!important;padding-bottom:calc(16px + env(safe-area-inset-bottom))!important;animation:ui-up .22s ease-out}
+  .ov>.modal::before,.ui-sheet::before{content:'';display:block;width:40px;height:4px;border-radius:2px;background:#D5D3CC;margin:-6px auto 10px}
+}
+@keyframes ui-up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
+
+/* 사이드바: 지금 메뉴 표시를 병원 그린으로 · 키보드 초점 */
+.adm-nav-item.active{color:var(--ui-brand-ink)!important;border-left-color:var(--ui-brand)!important;background:var(--ui-brand-50)!important}
+.adm-nav-item:focus-visible{box-shadow:inset var(--ui-focus)!important}
+.adm-nav-badge{background:var(--ui-bad);font-variant-numeric:tabular-nums}
+
+@media (prefers-reduced-motion:reduce){
+  .ui-loading::after,.ui-skel-kpi,#ui-toasts .toast,.ov>.modal,.ui-sheet{animation:none!important}
+  #ui-toasts .toast.out{transition:none}
+}
+
+/* ═══ v21.93 교육일지 작성 화면 (특별안전보건 · MSDS) — v21.92 공통 디자인과 같게 ═══ */
+:is(#pg-edu1,#pg-edu2) .card{border-radius:10px}
+:is(#pg-edu1,#pg-edu2) .fc{border-radius:var(--ui-r);border-color:#C6C3BB}
+:is(#pg-edu1,#pg-edu2) .fc:focus{outline:none;border-color:var(--ui-brand);box-shadow:var(--ui-focus)}
+:is(#pg-edu1,#pg-edu2) .sn.act{background:var(--ui-brand)}
+
+/* 버튼: 주 버튼(진한 그린 · 흰 글자 대비 충분) · 보조(흰 바탕 테두리) · 작은 버튼도 같은 모양 */
+:is(#pg-edu1,#pg-edu2) .btn{border-radius:var(--ui-r)}
+:is(#pg-edu1,#pg-edu2) .btn-p{background:var(--ui-brand);color:#fff}
+:is(#pg-edu1,#pg-edu2) .btn-p:hover{background:var(--ui-brand-ink);filter:none}
+:is(#pg-edu1,#pg-edu2) .btn-s{background:#fff;border:1px solid #C6C3BB;color:var(--ui-ink)}
+:is(#pg-edu1,#pg-edu2) .btn-o{background:#fff;border:1px solid var(--ui-brand);color:var(--ui-brand-ink)}
+:is(#pg-edu1,#pg-edu2) .btn-sm{display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:0 12px!important;border-radius:var(--ui-r);border:1px solid #C6C3BB;
+  background:#fff!important;color:var(--ui-ink)!important;font-size:13px!important;font-weight:700}
+:is(#pg-edu1,#pg-edu2) .btn-sm:hover{background:#FAFAF7!important}
+
+/* 대상자 · 서명 표: 공통 데이터 표 (머리글 연한 바탕 · 줄 구분선만 · 둥근 테두리) */
+:is(#pg-edu1,#pg-edu2) .ptbl{border-collapse:separate;border-spacing:0;border:1px solid var(--ui-line);border-radius:8px;overflow:hidden;background:#fff}
+:is(#pg-edu1,#pg-edu2) .ptbl th{background:#F7F6F3;color:var(--ui-ink2);border:0;border-bottom:1px solid var(--ui-line);font-size:14px;font-weight:700;padding:10px 8px}
+:is(#pg-edu1,#pg-edu2) .ptbl td{border:0;border-bottom:1px solid #ECEBE7;padding:8px}
+:is(#pg-edu1,#pg-edu2) .ptbl tr:last-child td{border-bottom:0}
+:is(#pg-edu1,#pg-edu2) .ptbl tbody tr:hover td{background:#FAFAF7}
+:is(#pg-edu1,#pg-edu2) .ptbl .pi{border-radius:4px}
+:is(#pg-edu1,#pg-edu2) .ptbl .pi:focus{box-shadow:var(--ui-focus);background:#fff}
+:is(#pg-edu1,#pg-edu2) .ptbl td button[aria-label$="삭제"]{min-width:36px;min-height:36px;border-radius:var(--ui-r)!important}
+:is(#pg-edu1,#pg-edu2) .ptbl td button[aria-label$="삭제"]:hover{background:var(--ui-bad-bg)!important}
+/* 대상자를 아직 안 넣었을 때 빈 표 대신 안내 */
+:is(#pg-edu1,#pg-edu2) div:has(> .ptbl tbody:empty)::after{content:'아직 추가한 대상자가 없습니다. 이름을 검색해 [대상자 추가]를 누르세요.';display:block;padding:18px 12px;
+  text-align:center;color:var(--ui-ink2);font-size:14px;border:1px dashed var(--ui-line);border-top:0;border-radius:0 0 8px 8px;margin-top:-1px;background:#fff}
+:is(#pg-edu1,#pg-edu2) .ptbl:has(tbody:empty){border-radius:8px 8px 0 0}
+
+/* 서명 칸 */
+#pg-edu1 .dsb{border-color:var(--ui-line);border-radius:10px;background:#fff}
+#pg-edu1 .dsb-hd{background:#F7F6F3;color:var(--ui-ink);border-bottom-color:var(--ui-line);padding:8px 12px}
+:is(#pg-edu1,#pg-edu2) .sigw{border:1px solid var(--ui-line);border-radius:8px;background:#fff}
+:is(#pg-edu1,#pg-edu2) .sigc{background:#fff}
+:is(#pg-edu1,#pg-edu2) .sigctrl{background:#F7F6F3;border-top:1px solid var(--ui-line);padding:4px 6px}
+
+/* 물질 선택 칸 · 이름 찾기 목록 */
+:is(#pg-edu1,#pg-edu2) .chem-chip{border-radius:var(--ui-r)}
+:is(#pg-edu1,#pg-edu2) .nsres{border-color:var(--ui-line);border-radius:8px;box-shadow:0 10px 24px rgba(20,30,15,.14)}
+:is(#pg-edu1,#pg-edu2) .nr:hover,:is(#pg-edu1,#pg-edu2) .nr:focus-visible{background:var(--ui-brand-50)}
+
+/* 결재 안내 상자: 공통 '안내' 색 */
+:is(#pg-edu1,#pg-edu2) [style*="#f0f9ff"]{background:var(--ui-info-bg)!important;border-color:#C9D8EA!important;color:var(--ui-info)!important;font-size:13px!important}
+
+/* [이전] · [다음 단계] · [PDF 저장]: 화면 아래에 붙어 있어 긴 서명 목록에서도 바로 누름 */
+:is(#pg-edu1,#pg-edu2) .brow{position:sticky;bottom:0;z-index:5;margin-top:6px;padding:18px 0 12px;background:linear-gradient(rgba(245,245,242,0),#F5F5F2 16px)}
+@media (max-width:640px){
+  :is(#pg-edu1,#pg-edu2) .brow{padding:14px 0 10px}
+  :is(#pg-edu1,#pg-edu2) .brow .btn{min-height:48px}
+  :is(#pg-edu1,#pg-edu2) .brow .btn-p{flex:1}
+  /* 오른쪽 아래 AI 도우미 동그라미 자리를 비워 둠 → [다음 단계]를 가리지 않음 */
+  :is(#pg-edu1,#pg-edu2) .brow{padding-right:66px}
+  /* 근로자 서명: 사람마다 카드 한 장 (이름 · 날짜 한 줄 + 서명 칸 전체 폭) — 표가 잘려 서명 칸이 좁던 문제 */
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl{min-width:0!important;border:0;background:transparent;overflow:visible}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl thead{display:none}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl tbody{display:grid;gap:10px}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:10px 12px 12px;border:1px solid var(--ui-line);border-radius:8px;background:#fff}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl td{border:0!important;padding:0!important;white-space:nowrap;font-size:14px!important;background:transparent!important}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl td:first-child{color:var(--ui-ink2)}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl td:nth-child(2){font-size:16px!important}
+  #e2-sig-blocks .ptbl td:nth-child(3)::before{content:'입사 ';color:var(--ui-ink2)}
+  #e2-sig-blocks .ptbl td:nth-child(4)::before{content:'교육 ';color:var(--ui-ink2)}
+  :is(#e1-sig-blocks,#e2-sig-blocks) .ptbl td:last-child{flex:1 0 100%;margin-top:6px;white-space:normal}
+  :is(#e1-sig-blocks,#e2-sig-blocks) [style*="overflow-x"]{overflow:visible!important}
+}
+
+/* ═══ v21.94 모든 화면 같은 디자인 — 사용자 화면 · 관리자 화면 공통 (PDF · 인쇄 문서 안은 건드리지 않음) ═══
+   기준: 둥근 모서리 6px(입력·버튼) / 10px(카드) · 주 버튼 진한 그린 #4C8A1D · 입력 테두리 #C6C3BB · 표 머리글 #F7F6F3 */
+
+/* ── 1. 카드: 모서리 10px · 테두리 한 가지 색 ── */
+:is(#pg-ppe,#pg-chem,#pg-risk,#pg-deptview,#pg-msds) :is(.card,.chem-card,.chem-box,.ra-card,.dv-card),
+.chem-box,
+#admin-main :is(.adm-card,.apv-card,.dash-card,.rp-card,.adm-kpi-c,.eb-kpi){border-radius:10px!important;border-color:var(--ui-line)}
+.hm-tile{border-radius:10px}
+#admin-main .adm-card-stat{border-radius:999px;background:#F2F1ED;color:var(--ui-ink2)}
+
+/* ── 2. 입력칸 · 선택칸: 모서리 6px · 같은 테두리 · 같은 포커스 ── */
+:is(#pg-ppe,#pg-chem,#pg-risk,#pg-deptview,#pg-msds,#admin-main,#bm-login) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select,textarea):not(#srch){
+  border-radius:var(--ui-r)!important;border-color:#C6C3BB!important}
+:is(#pg-ppe,#pg-chem,#pg-risk,#pg-deptview,#pg-msds,#admin-main,#bm-login) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea):not(#srch):focus{
+  outline:none!important;border-color:var(--ui-brand)!important;box-shadow:var(--ui-focus)!important}
+/* 관리자 검색 · 필터 줄의 입력칸 높이를 36px 하나로 (표 안 작은 칸은 32px) */
+#admin-main .adm-content :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select):not(#srch){
+  height:36px!important;min-height:36px!important;box-sizing:border-box;padding-top:0!important;padding-bottom:0!important}
+#admin-main .adm-content td :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select){height:32px!important;min-height:32px!important}
+#admin-main input[type=checkbox]{accent-color:var(--ui-brand)}
+
+/* ── 3. 버튼: 모서리 6px · 주 버튼 한 가지 그린 · 보조 버튼 흰 바탕 테두리 · 위험 버튼 붉은 글자 ── */
+/* 3-1 모서리 (표 탭 · 목록 줄 · 알약 칩은 그대로) */
+:is(#pg-ppe,#pg-chem,#pg-risk,#pg-deptview,#admin-main) :is(.btn,.cr-btn,.ra-btn,.dv-btn,.lg-btn,.cfg-b,.eb-btn,.rp-btn,.rp-go,.apv-tb,.apv-btn-rj,.apv-btn-ok,.cra-btn),
+#admin-main .adm-content button:is([style*="border-radius:4px"],[style*="border-radius:7px"],[style*="border-radius:5px"],[style*="border-radius:6px"]){border-radius:var(--ui-r)!important}
+#admin-main .adm-topbar-btn{border-radius:var(--ui-r)}
+/* 3-2 주 버튼: 예전 여러 초록(#67AF28 · #43812A · #3F7518 · #10b981)을 하나로 */
+:is(#pg-ppe,#pg-chem,#pg-risk,#pg-deptview,#pg-msds,#admin-main) :is(.btn-p,.cr-btn.p,.ra-btn.p,.dv-btn.p,.cfg-b.p,.cra-btn.p:not(.s),.rp-go,.apv-tb,.apv-btn-ok,#apv-btn-approve),
+#admin-main .adm-content button:is([style*="background:#67AF28"],[style*="background:#43812A"],[style*="background:#4C8A1D"]){
+  background:var(--ui-brand)!important;border-color:var(--ui-brand)!important;color:#fff!important}
+:is(#pg-ppe,#pg-chem,#pg-risk,#pg-deptview,#pg-msds,#admin-main) :is(.btn-p,.cr-btn.p,.ra-btn.p,.dv-btn.p,.cfg-b.p,.cra-btn.p:not(.s),.rp-go,.apv-tb,.apv-btn-ok,#apv-btn-approve):hover:not(:disabled),
+#admin-main .adm-content button:is([style*="background:#67AF28"],[style*="background:#43812A"],[style*="background:#4C8A1D"]):hover:not(:disabled){
+  background:var(--ui-brand-ink)!important;filter:none}
+/* 예전 툴바(보호구 · 보고서 · 교육): [조회]만 주 버튼, CSV · PDF 출력은 보조 버튼 */
+#admin-main .adm-content button[onclick*="'apply')"]{background:var(--ui-brand)!important;border-color:var(--ui-brand)!important;color:#fff!important;border-radius:var(--ui-r)!important}
+#admin-main .adm-content button[onclick*="'apply')"]:hover{background:var(--ui-brand-ink)!important}
+#admin-main .adm-content button:is([onclick*="'csv')"],[onclick*="'pdf')"],[onclick^="admMergeDownload"]){background:#fff!important;border:1px solid #C6C3BB!important;color:var(--ui-ink)!important;border-radius:var(--ui-r)!important}
+#admin-main .adm-content button:is([onclick*="'csv')"],[onclick*="'pdf')"],[onclick^="admMergeDownload"]):hover{background:#FAFAF7!important}
+#admin-main #bm-rec-btn{background:#fff;border:1px solid #C6C3BB;color:var(--ui-ink);border-radius:var(--ui-r);min-height:34px;padding:0 14px;font-weight:700}
+#admin-main #bm-rec-btn:hover{background:#FAFAF7}
+/* '그린 테두리 · 흰 바탕' 보조 강조(종이 대장 올리기 등) */
+#admin-main :is(.lg-btn.o,.btn-o){background:#fff!important;border:1px solid var(--ui-brand)!important;color:var(--ui-brand-ink)!important}
+/* 3-3 보조 버튼: 슬레이트 회색 테두리(#cbd5e1)를 공통 테두리로 */
+#admin-main .adm-content button[style*="#cbd5e1"]{border-color:#C6C3BB!important}
+#admin-main .adm-content button[style*="border:1px solid #cbd5e1"]:hover:not(:disabled),
+#admin-main .adm-content :is(.cfg-b:not(.p),.lg-btn:not(.o),.eb-btn,.rp-btn,.cra-btn:not(.p)):hover:not(:disabled){background:#FAFAF7}
+/* 3-4 위험 버튼(선택 삭제 · 반려): 흰 바탕 · 붉은 글자 · 연붉은 테두리 */
+#admin-main .adm-content button[style*="background:#fee2e2"],#admin-main .apv-btn-rj{background:#fff!important;color:var(--ui-bad,#A3302A)!important;border:1px solid #F1C4BE!important}
+#admin-main .adm-content button[style*="background:#fee2e2"]:hover,#admin-main .apv-btn-rj:hover{background:var(--ui-bad-bg)!important}
+#admin-main .adm-content button.cfg-b[style*="#A3302A"]{border-color:#F1C4BE!important}
+/* 3-5 높이: 관리자 줄 버튼 34px · 표 안 작은 버튼 30px */
+#admin-main .adm-content :is(.cfg-b,.lg-btn,.eb-btn,.rp-btn,.rp-go,.apv-tb,.apv-btn-rj,.apv-btn-ok,.ra-btn,.cra-btn:not(.s)),
+#admin-main .adm-content button:is([style*="padding:7px 12px"],[style*="padding:8px 14px"],[style*="padding:8px 16px"],[style*="padding:7px 14px"],[style*="padding:6px 11px"]){
+  min-height:34px;display:inline-flex;align-items:center;justify-content:center;gap:4px;font-weight:700}
+#admin-main .adm-content td button:is([style*="padding:5px 10px"],[style*="padding:7px 12px"]){min-height:30px;border-radius:var(--ui-r)!important}
+
+/* ── 4. 데이터 표: 머리글 연한 바탕 · 진한 회색 글자 · 줄 구분선 (보고서 문서 · PDF 안은 제외) ── */
+:is(#pg-ppe,#pg-chem,#pg-deptview,#admin-main) th:not(:is(.rp-doc,section.pg,[data-fit]) *){
+  background:#F7F6F3!important;color:var(--ui-ink2)!important;font-weight:700;border-color:var(--ui-line)!important}
+#admin-main .adm-tbl thead th.ath{border-bottom:1px solid var(--ui-line)!important}
+#admin-main :is(.adm-tbl,.lg-tbl,.dv-tbl,.fd-t,.ra-tbl,.cra-t) tbody tr:hover td{background:#FAFAF7!important}
+#admin-main .adm-content table:not(:is(.rp-doc,section.pg,[data-fit]) *) td{border-color:#ECEBE7}
+
+/* ── 5. 탭(밑줄): 같은 색 · 같은 굵기 ── */
+#admin-main :is(.cra-tab.on,#eb-tab-p[aria-selected=true],#eb-tab-r[aria-selected=true]),.dv-tab.on{color:var(--ui-brand-ink)!important;border-bottom-color:var(--ui-brand)!important}
+
+/* ── 6. 알약 칩(기간 · 할 일): 선택된 칩은 브랜드 색 ── */
+#admin-main :is(.rp-chip.on,.dt-chip.on){background:var(--ui-brand-50)!important;border-color:var(--ui-brand)!important;color:var(--ui-brand-ink)!important}
+
+/* ── 7. 사용자 화면 목록 줄(MSDS · 보고서 물질 목록): 선택 · 마우스 올림 같은 색 ── */
+#pg-msds .ms-li:hover,#pg-chem .cr-item:hover{background:#FAFAF7}
+#pg-chem .cr-item{border-color:var(--ui-line)}
+
+/* ── 8. 휴대폰: 관리자 버튼 · 입력 손가락 크기 ── */
+@media (max-width:640px){
+  #admin-main .adm-content :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select):not(#srch){height:42px!important;min-height:42px!important;font-size:16px}
+  #admin-main .adm-content :is(.cfg-b,.lg-btn,.eb-btn,.rp-btn,.rp-go,.apv-tb,.apv-btn-rj,.apv-btn-ok,.ra-btn),
+  #admin-main .adm-content button:is([style*="padding:7px 12px"],[style*="padding:8px 14px"],[style*="padding:8px 16px"],[style*="padding:7px 14px"]){min-height:40px}
+}
+
+</style>
+<script>
+/* v21.92 화면 공통 동작: 토스트 쌓기 · '불러오는 중…' 스켈레톤 · 휴대폰 바텀시트 · 대화상자 표시 · PDF 그리기 전 글꼴 기다림 */
+(function(){
+  // ① 토스트: 한 상자에 쌓기 (겹침 없음) · 화면읽기 알림 · 오류는 조금 더 오래 · 최대 4개
+  var box = null;
+  function host(){
+    if(box && box.isConnected) return box;
+    box = document.createElement('div'); box.id = 'ui-toasts';
+    box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
+    document.body.appendChild(box); return box;
+  }
+  window.toast = function(msg, type){
+    type = type || 'info';
+    try{ if(typeof bmStoreWord === 'function') msg = bmStoreWord(msg); }catch(_){}
+    var h = host(), el = document.createElement('div');
+    el.className = 'toast ' + type; el.textContent = msg;
+    if(type === 'err') el.setAttribute('role', 'alert');
+    h.appendChild(el);
+    while(h.children.length > 4) h.removeChild(h.firstChild);
+    setTimeout(function(){ el.classList.add('out'); setTimeout(function(){ el.remove(); }, 220); }, type === 'err' ? 5200 : 3200);
+    return el;
+  };
+
+  // ② '불러오는 중…'만 있는 칸 → 스켈레톤 줄 (내용이 바뀌면 자동으로 사라짐)
+  var LOAD = /불러오는 중…?$/;
+  var BLOCK = { DIV: 1, TD: 1, P: 1, SECTION: 1 };
+  function markLoading(el){
+    if(!el || el.nodeType !== 1 || !BLOCK[el.tagName] || el.children.length) return;
+    if(el.closest('#ui-toasts,button,select,label')) return;
+    if(LOAD.test((el.textContent || '').trim())) el.classList.add('ui-loading');
+  }
+  function unmark(el){ if(el && el.classList && el.classList.contains('ui-loading') && (el.children.length || !LOAD.test((el.textContent || '').trim()))) el.classList.remove('ui-loading'); }
+
+  // ③ 대화상자: 화면 전체를 덮는 창(가운데 상자 1개) → role=dialog · 휴대폰에서는 바텀시트
+  function isOverlay(el){
+    var s = el.getAttribute && el.getAttribute('style') || '';
+    return /position:\s*fixed/.test(s) && /inset:\s*0/.test(s) && /align-items:\s*center/.test(s);
+  }
+  function markDialog(ov){
+    if(!isOverlay(ov) || ov.classList.contains('ui-sheet-ovl')) return;
+    var d = ov.firstElementChild;
+    if(!d || d.tagName === 'IFRAME' || d.tagName === 'IMG') return;
+    ov.classList.add('ui-sheet-ovl'); d.classList.add('ui-sheet', 'ui-dlg');
+    if(!d.getAttribute('role')) d.setAttribute('role', 'dialog');
+    d.setAttribute('aria-modal', 'true');
+  }
+  function scan(n){
+    if(!n || n.nodeType !== 1) return;
+    markLoading(n); markDialog(n);
+    if(n.querySelectorAll) [].forEach.call(n.querySelectorAll('div,td,p'), markLoading);
+  }
+  var mo = new MutationObserver(function(list){
+    list.forEach(function(m){
+      if(m.type === 'characterData'){ var p = m.target.parentElement; unmark(p); markLoading(p); return; }
+      unmark(m.target); markLoading(m.target);
+      [].forEach.call(m.addedNodes, scan);
+    });
+  });
+  function start(){ scan(document.body); mo.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+  if(document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+
+  // ④ PDF(일지 · 수령증 · 보고서)를 그리기 전에 Pretendard가 다 받아졌는지 기다림 → 글꼴이 바뀌어 찍히는 일 없음
+  function wrapH2C(){
+    var f = window.html2canvas;
+    if(typeof f !== 'function' || f._uiWrapped) return;
+    var w = function(){ var a = arguments, t = this;
+      var ready = (document.fonts && document.fonts.ready) ? Promise.race([document.fonts.ready, new Promise(function(r){ setTimeout(r, 3000); })]) : Promise.resolve();
+      return ready.then(function(){ return f.apply(t, a); }); };
+    w._uiWrapped = true; window.html2canvas = w;
+  }
+  wrapH2C(); window.addEventListener('load', wrapH2C);
 })();
 
 </script>
