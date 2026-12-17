@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.91 (2026-12-16)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.95 (2026-12-17)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -901,7 +901,19 @@ function readEmployees_() {
   }).filter(e => e.name);
 }
 
-function isResigned_(e) { return /퇴사|퇴직/.test(e.status || ''); }
+/* v21.95 퇴사 판정 한 곳: 재직상태가 '퇴사 · 퇴직'이거나, 퇴사일이 오늘 이전인데 그 뒤 재입사(입사일 > 퇴사일)가 아니면 퇴사
+   → 부서 로그인 명단 · 교육 현황 숫자 · 부서현황 · 이름 찾기가 모두 같은 기준 (퇴사일이 지났는데 동기화 전이라 '재직'으로 남은 경우도 제외)
+   · 재입사자(옛 퇴사일이 남아 있어도 새 입사일이 더 뒤)는 재직으로 봄 */
+let RESIGN_TODAY_ = '';
+function isResigned_(e) {
+  if (/퇴사|퇴직/.test((e && e.status) || '')) return true;
+  const ld = e && e.leaveDate ? String(e.leaveDate).slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ld)) return false;
+  if (!RESIGN_TODAY_) RESIGN_TODAY_ = todayKst_();
+  if (ld >= RESIGN_TODAY_) return false;
+  const jd = e.joinDate ? String(e.joinDate).slice(0, 10) : '';
+  return !(/^\d{4}-\d{2}-\d{2}$/.test(jd) && jd > ld);
+}
 
 // 부서 토큰: 자기 부서 재직·휴직자만 (퇴사자 제외) / 관리자: 전체 + 재직상태
 function getEmployees(s) {
@@ -1497,6 +1509,7 @@ function syncEmployees_(incoming, fullList, dry) {
         return;
       }
       const row = data[at];
+      const wasStatus = idx.status >= 0 ? fmtDate_(row[idx.status]) : '';   // v21.95 재입사 판단용
       let changed = false;
       const fromDept = fmtDate_(row[idx.dept]);
       if (e.dept && fromDept && baseDept_(fromDept) !== baseDept_(e.dept)) summary.deptMoves.push({ no: e.empNo || String(row[idx.empNo] || ''), name: e.name || String(row[idx.name] || ''), from: fromDept, to: e.dept });
@@ -1507,6 +1520,10 @@ function syncEmployees_(incoming, fullList, dry) {
         if (was !== e[f]) { row[idx[f]] = e[f]; changed = true; parts.push(f === 'email' || f === 'position' ? LBL[f] + ' 바뀜' : LBL[f] + ' ' + (was || '빈칸') + ' → ' + e[f]); }
       });
       if (!e.status && isResigned_({ status: fmtDate_(row[idx.status]) })) { row[idx.status] = '재직'; changed = true; parts.push('재입사 (퇴사 → 재직)'); }   // 재입사
+      // v21.95 재입사(퇴사 → 재직 · 휴직): 옛 퇴사일이 남아 있으면 다시 퇴사자로 보이므로 지움 (인사 사이트가 새 퇴사일을 준 경우는 그대로)
+      if (idx.leaveDate >= 0 && !e.leaveDate && fmtDate_(row[idx.leaveDate]) && !/퇴사|퇴직/.test(String(row[idx.status] || '')) && /퇴사|퇴직/.test(wasStatus)) {
+        row[idx.leaveDate] = ''; changed = true; parts.push('옛 퇴사일 지움 (재입사)');
+      }
       if (e._filled) parts.push('사번 채움');
       if (parts.length) chg.push([parts.some(t => /^부서 /.test(t)) ? '부서이동' : '변경', e.empNo || String(row[idx.empNo] || ''), e.name || String(row[idx.name] || ''), e.dept || fromDept, parts.join(' · ')]);
       row[idx.lastSeen] = today;
@@ -4490,7 +4507,7 @@ function eduStatus_(s) {
     const have = (from ? from.chems : []).map(normChem_), txt = normChem_(r.chem);
     return di.chems.every(c => { const k = normChem_(c); return !k || have.indexOf(k) >= 0 || txt.indexOf(k) >= 0; });
   };
-  const emps = (readEmployees_() || []).filter(e => !isResigned_(e) && !(e.leaveDate && e.leaveDate < today) && e.dept)
+  const emps = (readEmployees_() || []).filter(e => !isResigned_(e) && e.dept)
     .map(e => Object.assign({}, e, { dept: deptAlias_(e.dept) }))
     .filter((e, i, a) => !/^\d{6,}$/.test(e.empNo) || a.map(x => x.empNo).lastIndexOf(e.empNo) === i);   // 직원목록에 같은 사번 줄이 두 번 → 아래(최근) 줄 한 명
   const own = ledgerOwners_(recs, emps);
@@ -4598,7 +4615,7 @@ function eduStatus_(s) {
     const allRecBy = {};
     recs.forEach(r => { const k = /^\d{6,}$/.test(String(r.no || '')) ? 'no:' + r.no : 'nm:' + r.name + '|' + baseDept_(r.dept); (allRecBy[k] = allRecBy[k] || []).push(r); });
     const seenR = {};
-    (readEmployees_() || []).filter(e => e.dept && (isResigned_(e) || (e.leaveDate && e.leaveDate < today))).forEach(e => {
+    (readEmployees_() || []).filter(e => e.dept && isResigned_(e)).forEach(e => {
       const d = deptAlias_(e.dept);
       if (!info(d)) return;
       const k = /^\d{6,}$/.test(String(e.empNo || '')) ? 'no:' + e.empNo : 'nm:' + e.name + '|' + baseDept_(d);
