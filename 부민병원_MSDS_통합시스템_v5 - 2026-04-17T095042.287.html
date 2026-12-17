@@ -4353,7 +4353,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     if(x.status === '대장 반영') return '<span class="hm-tg ok">대장 반영</span>';
     return '<span class="hm-tg">' + esc(x.status) + '</span>';
   }
-  var dvTab = 'all';
+  var dvTab = /[?&]dv=edu/.test(location.search) ? 'target' : 'all';   // 메일 링크(?dv=edu)는 교육 대상 탭으로
   async function render(){
     var body = document.getElementById('dv-body');
     if(!body) return;
@@ -4381,19 +4381,19 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<div class="dv-card"><span class="hm-tg">보호구 · 보고서</span><b>' + (p ? p.length : '-') + '<small>건</small> · ' + (c ? c.length : '-') + '<small>건</small></b><em>지급수령증 · 화학물질 보고서</em></div>' +
       '</div>' +
       '<div class="dv-box"><div class="dv-bar"><nav class="dv-tabs" aria-label="종류">' +
-          tab('all', '전체', null) + tab('edu', '교육일지', e ? e.length : null) + tab('ppe', '보호구', p ? p.length : null) + tab('chem', '보고서', c ? c.length : null) +
+          tab('all', '전체', null) + tab('target', '교육 대상', null) + tab('edu', '교육일지', e ? e.length : null) + tab('ppe', '보호구', p ? p.length : null) + tab('chem', '보고서', c ? c.length : null) +
         '</nav><label class="dv-q"><svg class="tbi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="dv-q" type="search" placeholder="이름 · 물질 검색" aria-label="이름 · 물질 검색"></label></div>' +
+        '<section class="dv-sec" data-sec="target"><div id="dv-edu"></div></section>' +
         sec('edu', '교육일지 (특별안전보건교육 · MSDS 교육)', e ? e.length : null, '명',
           e ? table(['구분', '대상자', '입사일', '교육일', '취급물질', '결재', '미리보기'], e, '이 기간에 제출한 교육일지가 없습니다.') : fail) +
         sec('ppe', '보호구 지급수령증', p ? p.length : null, '건',
           p ? table(['지급일', '수령자', '지급물품', '미리보기'], p, '이 기간에 제출한 보호구 지급수령증이 없습니다.') : fail) +
         sec('chem', '화학물질 보고서 (신규사용 · 사용중단)', c ? c.length : null, '건',
           c ? table(['작성일', '구분', '제품명', '작성자', '대장 반영', '미리보기'], c, '이 기간에 제출한 화학물질 보고서가 없습니다.') : fail) +
-      '</div>' +
-      '<div class="dv-box" id="dv-edu" style="margin-top:16px"></div>';
+      '</div>';
     var showTab = function(){
       body.querySelectorAll('.dv-tab').forEach(function(t){ t.classList.toggle('on', t.getAttribute('data-tab') === dvTab); });
-      body.querySelectorAll('.dv-sec').forEach(function(x){ x.style.display = dvTab === 'all' || x.getAttribute('data-sec') === dvTab ? '' : 'none'; });
+      body.querySelectorAll('.dv-sec').forEach(function(x){ var k = x.getAttribute('data-sec'); x.style.display = (dvTab === 'all' ? k !== 'target' : k === dvTab) ? '' : 'none'; });
     };
     body.querySelectorAll('.dv-tab').forEach(function(t){ t.onclick = function(){ dvTab = t.getAttribute('data-tab'); showTab(); }; });
     showTab();
@@ -4407,6 +4407,18 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     };
     body.querySelectorAll('[data-edu]').forEach(function(b){ b.onclick = function(){ previewEdu(b.getAttribute('data-edu')); }; });
     try{ if(window.BMEDU) BMEDU.deptSection(document.getElementById('dv-edu')); }catch(_){}
+    // 교육 대상 탭 숫자: 대상 인원 · 미이수 · 진행중 (제외 · 다시 불러오면 따라 바뀜)
+    (function(){
+      var host = document.getElementById('dv-edu'), tb = body.querySelector('.dv-tab[data-tab="target"]');
+      if(!host || !tb) return;
+      var upd = function(){
+        var m = /(\d+)명\s*·\s*미이수\s*·\s*진행중\s*(\d+)명/.exec(((host.querySelector('h3 small') || {}).textContent) || '');
+        var old = tb.querySelectorAll('small'); for(var i = 0; i < old.length; i++) old[i].remove();
+        if(!m) return;
+        tb.insertAdjacentHTML('beforeend', '<small>' + m[1] + '</small>' + (+m[2] ? '<small class="dv-tab-bad" title="미이수 · 진행중">미이수 ' + m[2] + '</small>' : ''));
+      };
+      upd(); new MutationObserver(upd).observe(host, { childList: true, subtree: true });
+    })();
     body.querySelectorAll('[data-redo]').forEach(function(b){ b.onclick = function(){ goTab((window.BMHOME && BMHOME.eduTab) ? BMHOME.eduTab() : 'edu2'); }; });
     body.querySelectorAll('[data-chemredo]').forEach(function(b){ b.onclick = function(){ goTab('chem'); }; });
     // v21.66 결재 전 고쳐 다시 내기
@@ -5745,7 +5757,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.91';
+  var SERVER_EXPECT = 'v21.95';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -25320,6 +25332,27 @@ button:disabled,.btn:disabled,button[aria-disabled="true"]{opacity:.5;cursor:not
   #admin-main .adm-content button:is([style*="padding:7px 12px"],[style*="padding:8px 14px"],[style*="padding:8px 16px"],[style*="padding:7px 14px"]){min-height:40px}
 }
 
+/* ═══ v21.96 부서현황 미리보기 오른쪽 패널 · 교육 대상 탭 ═══ */
+#pg-deptview .dv-tab .dv-tab-bad{margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--ui-bad-bg,#FBE5E2);color:#A3302A;font-size:12px;font-weight:800}
+#pg-deptview #dv-edu h3{margin-top:0}
+.bm-drawer{justify-content:flex-end!important;align-items:stretch!important;padding:0!important;animation:bmDrawerBg .18s ease-out}
+.bm-drawer>.bm-drawer-p{width:min(980px,94vw)!important;max-width:none!important;height:100%!important;max-height:none!important;margin:0!important;
+  border-radius:0!important;box-shadow:-12px 0 32px rgba(20,30,15,.28)!important;animation:bmDrawerIn .22s cubic-bezier(.2,.8,.2,1)}
+.bm-drawer>.bm-drawer-p>div:first-child{border-radius:0!important;background:#2F3E52!important;color:#fff!important;padding:14px 20px!important}
+.bm-drawer>.bm-drawer-p>div:first-child>div:first-child{color:#fff!important;font-size:16px!important;font-weight:800!important}
+.bm-drawer .pdf-modal-close{background:transparent!important;color:#fff!important;border-color:rgba(255,255,255,.45)!important}
+.bm-drawer .pdf-modal-download{background:var(--ui-brand)!important}
+.bm-drawer>.bm-drawer-p::before{display:none!important}
+.bm-drawer.bm-drawer-out{animation:bmDrawerBgOut .18s ease-in forwards}
+.bm-drawer.bm-drawer-out>.bm-drawer-p{animation:bmDrawerOut .18s ease-in forwards}
+@keyframes bmDrawerIn{from{transform:translateX(100%)}to{transform:none}}
+@keyframes bmDrawerOut{to{transform:translateX(100%)}}
+@keyframes bmDrawerBg{from{background:rgba(0,0,0,0)}}
+@keyframes bmDrawerBgOut{to{background:rgba(0,0,0,0)}}
+@media (max-width:640px){.bm-drawer>.bm-drawer-p{width:100vw!important}}
+@media (prefers-reduced-motion:reduce){.bm-drawer,.bm-drawer>.bm-drawer-p,.bm-drawer.bm-drawer-out,.bm-drawer.bm-drawer-out>.bm-drawer-p{animation:none!important}}
+#pg-deptview .dv-sec[data-sec="target"]{padding:0}
+
 </style>
 <script>
 /* v21.92 화면 공통 동작: 토스트 쌓기 · '불러오는 중…' 스켈레톤 · 휴대폰 바텀시트 · 대화상자 표시 · PDF 그리기 전 글꼴 기다림 */
@@ -25360,7 +25393,7 @@ button:disabled,.btn:disabled,button[aria-disabled="true"]{opacity:.5;cursor:not
     return /position:\s*fixed/.test(s) && /inset:\s*0/.test(s) && /align-items:\s*center/.test(s);
   }
   function markDialog(ov){
-    if(!isOverlay(ov) || ov.classList.contains('ui-sheet-ovl')) return;
+    if(!isOverlay(ov) || ov.classList.contains('ui-sheet-ovl') || ov.classList.contains('bm-drawer')) return;
     var d = ov.firstElementChild;
     if(!d || d.tagName === 'IFRAME' || d.tagName === 'IMG') return;
     ov.classList.add('ui-sheet-ovl'); d.classList.add('ui-sheet', 'ui-dlg');
@@ -25392,6 +25425,30 @@ button:disabled,.btn:disabled,button[aria-disabled="true"]{opacity:.5;cursor:not
     w._uiWrapped = true; window.html2canvas = w;
   }
   wrapH2C(); window.addEventListener('load', wrapH2C);
+})();
+
+/* v21.96 부서현황 미리보기(교육일지 · 보호구 · 보고서 [보기]): 가운데 창 대신 오른쪽에서 밀려 나오는 패널 */
+(function(){
+  function onDept(){ var p = document.getElementById('pg-deptview'); return !!p && p.offsetParent !== null && getComputedStyle(p).display !== 'none'; }
+  function drawer(id){
+    var ov = document.getElementById(id); if(!ov) return;
+    ov.classList.add('bm-drawer');
+    var d = ov.firstElementChild; if(!d) return;
+    d.classList.add('bm-drawer-p'); d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+    var t = d.querySelector('div > div'); if(t && t.textContent) d.setAttribute('aria-label', t.textContent.trim().slice(0, 80));
+    var close = d.querySelector('.data-modal-close,.pdf-modal-close');
+    var orig = ov.onclick;
+    var shut = function(){ ov.classList.add('bm-drawer-out'); setTimeout(function(){ if(close) close.click(); else ov.remove(); }, 180); };
+    ov.onclick = function(e){ if(e.target === ov) shut(); else if(orig) orig.call(ov, e); };
+    try{ if(close) close.focus({ preventScroll: true }); }catch(_){}
+  }
+  function wrap(name, id){
+    var f = window[name]; if(typeof f !== 'function' || f._bmDrawer) return;
+    var g = function(){ var r = f.apply(this, arguments); if(onDept()) drawer(id); return r; };
+    g._bmDrawer = true; window[name] = g;
+  }
+  wrap('_showDataModal', 'data-view-modal');
+  wrap('showPdfModal', 'pdf-preview-modal');
 })();
 
 </script>
