@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.95 (2026-12-17)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.100 (2026-12-17)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -919,7 +919,8 @@ function isResigned_(e) {
 function getEmployees(s) {
   const list = readEmployees_();
   if (list === null) return { success: false, error: '직원목록 시트가 없습니다. 시트명을 "직원목록"으로 해주세요.' };
-  const pick = e => ({ name: e.name, dept: e.dept, empNo: e.empNo, joinDate: e.joinDate, status: e.status });
+  // v21.100 화면에는 동명이인 구분 글자(박서영A)를 뗀 이름 · 인사 이름은 hrName
+  const pick = e => ({ name: baseName_(e.name), hrName: e.name, dept: e.dept, empNo: e.empNo, joinDate: e.joinDate, status: e.status });
   let data = s && s.role === 'dept' ? deptEmployees_(list, s.dept).map(pick) : list.map(pick);
   // v21.7: 부서 로그인인데 0명이면 이름이 비슷한 인사 사이트 부서를 알려 줌 (예: 진단검사의학과 ↔ 진단검사의학실)
   if (s && s.role === 'dept' && !data.length) return { success: true, data: data, deptGuess: deptGuess_(s.dept, list) };
@@ -2211,9 +2212,13 @@ function detectNewHiresLocked_() {
   //   (같은 이름 · 같은 부서 · 입사 30일 전 이후 일지. 교육 현황이 미이수/진행중이면 알림 줄만 '교육완료'로 남기고, 일지 종류가 다르면 맞추기에서 '교육대기'로 바뀜)
   let ledg = [];
   try { ledg = ledgerRows_().filter(r => !r.bulk); } catch (_) {}
-  const journalOf = e => ledg.filter(r => r.name === e.name && baseDept_(r.dept) === baseDept_(e.dept) && String(r.ds).slice(0, 10) >= addDays_(normDate_(e.joinDate), -NH_LATE_DAYS))
+  // v21.99 동명이인 구분 글자(박서영A)를 떼고 맞춤 · 같은 부서 동명이인은 입사일로 (교육 현황과 같은 ledgerOwners_)
+  const empAll = readEmployees_() || [];
+  let ownJ = new Map();
+  try { ownJ = ledgerOwners_(ledg, empAll.filter(e => !isResigned_(e) && e.dept)); } catch (_) {}
+  const journalOf = e => (ownJ.get(e) || []).filter(r => String(r.ds).slice(0, 10) >= addDays_(normDate_(e.joinDate), -NH_LATE_DAYS))
     .map(r => String(r.ds).slice(0, 10)).sort()[0] || '';
-  (readEmployees_() || []).forEach(e => {
+  empAll.forEach(e => {
     if (isResigned_(e) || !e.joinDate) return;
     const jd = new Date(normDate_(e.joinDate) + 'T00:00:00');
     if (isNaN(jd.getTime()) || jd < from) return;
@@ -2473,7 +2478,7 @@ function nhReconcile_(st, force) {
 function nhAdd_(req) {
   const name = String(req.name || '').trim(), dept = String(req.dept || '').trim(), no = String(req.no || '').trim();
   if (!name) return { success: false, error: '직원 이름을 고르세요' };
-  const e = (readEmployees_() || []).find(x => x.name === name && (!dept || x.dept === dept) && (!no || x.empNo === no));
+  const e = findEmpByName_(readEmployees_() || [], name, x => (!dept || x.dept === dept) && (!no || x.empNo === no));
   if (!e) return { success: false, error: '직원목록에서 찾지 못했습니다: ' + name + (dept ? ' (' + dept + ')' : '') };
   const key = (e.empNo || '') + '|' + e.name + '|' + e.dept;
   const dup = nhRows_().find(o => (o['사번'] || '') + '|' + o['이름'] + '|' + o['부서'] === key);
@@ -4378,7 +4383,7 @@ function eduUnit_(req, s) {
   const miss = [];
   (req.rows || []).slice(0, 1000).forEach(x => {
     const name = String(x.name || '').trim(), no = String(x.no || '').trim(), dept = String(x.dept || '').trim();
-    const e = emps.find(v => v.name === name && sameDept_(v.dept, dept) && (!no || !v.empNo || v.empNo === no));
+    const e = findEmpByName_(emps, name, v => sameDept_(v.dept, dept) && (!no || !v.empNo || v.empNo === no));
     if (!e) { miss.push(name); return; }
     if (s.role === 'dept' && !sameDept_(e.dept, s.dept)) { miss.push(name); return; }
     const cur = unitMap_()[eduKey_(e.empNo, e.name, e.dept)] || unitMap_()['nm:' + e.name + '|' + normDept_(e.dept)];
@@ -4461,22 +4466,52 @@ function ppeFindPdf_(name, date, submitted) {
   return null;
 }
 function viaKind_(r) { return r.bulk ? '수기 일괄' : (r.manual ? '수기(종이)' : '교육일지'); }
+/* v21.99 동명이인 구분 글자: 인사 사이트는 같은 이름을 '박서영A' · '박서영B'처럼 끝에 영문(또는 숫자)을 붙여 구분
+   → 교육일지에는 '박서영'으로 적히므로 맞출 때는 끝 글자를 떼고 비교 (한글 이름 2~5자 + 영문/숫자 1~2자만, 괄호 · 띄어쓰기 허용) */
+function baseName_(n) {
+  const t = String(n == null ? '' : n).replace(/\s+/g, '').trim();
+  const m = /^([가-힣]{2,5})[\(\[\-_]?[A-Za-z0-9]{1,2}[\)\]]?$/.exec(t);
+  return m ? m[1] : t;
+}
+/* 교육 기록 → 직원 맞추기 (v21.99)
+   ① 사번이 같고 이름(구분 글자 뗀) · 부서가 같으면 그 사람
+   ② 같은 부서에 이름(구분 글자 뗀)이 같은 사람이 1명이면 그 사람
+   ③ 2명 이상(진짜 동명이인)이면: 기록의 입사일이 같은 사람 1명 → 이름 글자까지 똑같은 사람 1명 → 못 정하면 붙이지 않음
+   ④ 사번만 맞고 부서가 다르면(부서 이동) 그 사람 */
+// v21.100 이름으로 직원 찾기: 인사 이름 그대로 먼저 · 없으면 구분 글자 뗀 이름이 딱 한 명일 때 (ok: 부서 · 사번 조건)
+function findEmpByName_(list, name, ok) {
+  ok = ok || (() => true);
+  const ex = list.filter(e => e.name === name && ok(e));
+  if (ex.length) return ex[0];
+  const b = baseName_(name);
+  const bs = list.filter(e => baseName_(e.name) === b && ok(e));
+  return bs.length === 1 ? bs[0] : null;
+}
 function ledgerOwners_(recs, emps) {
   const valid = no => /^\d{6,}$/.test(String(no || ''));
   const byNo = {}, byNameDept = {};
   emps.forEach(e => {
     if (valid(e.empNo)) byNo[e.empNo] = e;
-    const k = e.name + '|' + baseDept_(e.dept);
+    const k = baseName_(e.name) + '|' + baseDept_(e.dept);
     (byNameDept[k] = byNameDept[k] || []).push(e);
   });
   const out = new Map();
   const give = (e, r) => { if (!out.has(e)) out.set(e, []); out.get(e).push(r); };
   recs.forEach(r => {
+    const bn = baseName_(r.name);
     const byN = valid(r.no) ? byNo[r.no] : null;
-    if (byN && byN.name === r.name && baseDept_(byN.dept) === baseDept_(r.dept)) return give(byN, r);
-    const same = byNameDept[r.name + '|' + baseDept_(r.dept)] || [];
+    if (byN && baseName_(byN.name) === bn && baseDept_(byN.dept) === baseDept_(r.dept)) return give(byN, r);
+    const same = byNameDept[bn + '|' + baseDept_(r.dept)] || [];
     if (same.length === 1) return give(same[0], r);
-    if (byN && byN.name === r.name) return give(byN, r);
+    if (same.length > 1) {
+      const jd = normDate_(r.join || '');
+      const byJoin = jd ? same.filter(e => normDate_(e.joinDate) === jd) : [];
+      if (byJoin.length === 1) return give(byJoin[0], r);
+      const exact = same.filter(e => String(e.name).trim() === String(r.name).trim());
+      if (exact.length === 1) return give(exact[0], r);
+      return;
+    }
+    if (byN && baseName_(byN.name) === bn) return give(byN, r);
   });
   return out;
 }
@@ -4613,12 +4648,12 @@ function eduStatus_(s) {
   const resigned = [];
   if (s.role === 'admin') {
     const allRecBy = {};
-    recs.forEach(r => { const k = /^\d{6,}$/.test(String(r.no || '')) ? 'no:' + r.no : 'nm:' + r.name + '|' + baseDept_(r.dept); (allRecBy[k] = allRecBy[k] || []).push(r); });
+    recs.forEach(r => { const k = /^\d{6,}$/.test(String(r.no || '')) ? 'no:' + r.no : 'nm:' + baseName_(r.name) + '|' + baseDept_(r.dept); (allRecBy[k] = allRecBy[k] || []).push(r); });
     const seenR = {};
     (readEmployees_() || []).filter(e => e.dept && isResigned_(e)).forEach(e => {
       const d = deptAlias_(e.dept);
       if (!info(d)) return;
-      const k = /^\d{6,}$/.test(String(e.empNo || '')) ? 'no:' + e.empNo : 'nm:' + e.name + '|' + baseDept_(d);
+      const k = /^\d{6,}$/.test(String(e.empNo || '')) ? 'no:' + e.empNo : 'nm:' + baseName_(e.name) + '|' + baseDept_(d);
       if (seenR[k]) return; seenR[k] = 1;
       const rs = allRecBy[k] || [];
       const lr = rs.slice().sort((a, b) => String(a.ds).localeCompare(String(b.ds))).pop();
@@ -4762,13 +4797,14 @@ function searchPerson_(req) {
   let nh = []; try { nh = nhRows_(); } catch (_) {}
   const people = list.map(e => {
     const no = String(e.empNo || '').trim(), hasNo = /^\d{6,}$/.test(no), dept = deptAlias_(e.dept);
-    const me = r => hasNo && /^\d{6,}$/.test(String(r.no || r.empNo || '').trim()) ? String(r.no || r.empNo).trim() === no : r.name === e.name;
+    const sameNm = n => baseName_(n) === baseName_(e.name);   // v21.99 동명이인 구분 글자(박서영A) 떼고
+    const me = r => hasNo && /^\d{6,}$/.test(String(r.no || r.empNo || '').trim()) ? String(r.no || r.empNo).trim() === no : (sameNm(r.name) && inDepts(r.dept));
     const myMoves = moves.filter(m => (hasNo && m.no === no) || (!hasNo && m.name === e.name)).sort((a, b) => b.date.localeCompare(a.date));
     const depts = [dept].concat(myMoves.map(m => deptAlias_(m.from)), myMoves.map(m => deptAlias_(m.to)));
     const inDepts = d => depts.some(x => sameDept_(x, deptAlias_(d)));
     const p = (st.people || []).find(x => hasNo ? String(x.no) === no : (x.name === e.name && sameDept_(x.dept, dept)));
     const jr = {};
-    jEdu.filter(r => r && (hasNo && r.empNo ? String(r.empNo) === no : (r.name === e.name && inDepts(r.dept)))).forEach(r => {
+    jEdu.filter(r => r && (hasNo && r.empNo ? String(r.empNo) === no : (sameNm(r.name) && inDepts(r.dept)))).forEach(r => {
       const k = (r.pdfFileName || '') + '|' + r.dateStart + '|' + r.type;
       if (!jr[k]) jr[k] = { date: r.dateStart || '', type: r.type || '', dept: r.dept || '', pdf: r.pdfFileName || '', ym: r.pdfYm || '', approved: !!r.approved, rejected: !!r.rejected, submitted: String(r.submitted || '').slice(0, 10) };
     });
@@ -4779,7 +4815,7 @@ function searchPerson_(req) {
                  excluded: p.excluded ? p.excluded.reason : '', moveCheck: p.moveCheck || null, moveOk: p.moveOk || null } : null,
       recs: recs.filter(me).map(r => ({ ds: r.ds, de: r.de, type: r.type, dept: r.dept, hrs: r.hrs, chem: r.chem, manual: r.manual, sig: r.sig })).sort((a, b) => String(b.ds).localeCompare(String(a.ds))),
       journals: Object.keys(jr).map(k => jr[k]).sort((a, b) => String(b.date).localeCompare(String(a.date))),
-      ppe: jPpe.filter(r => r && (hasNo && r.empNo ? String(r.empNo) === no : (r.name === e.name && inDepts(r.dept)))).map(r => ({ date: r.date || r.dateStart || '', dept: r.dept || '', items: r.itemsStr ? r.itemsStr : Array.isArray(r.items) ? r.items.map(i => (i.name || i.item || '') + (i.qty ? 'x' + i.qty : '')).join(', ') : String(r.items || r.item || ''), pdf: r.pdfFileName || '', ym: r.pdfYm || '' }))
+      ppe: jPpe.filter(r => r && (hasNo && r.empNo ? String(r.empNo) === no : (sameNm(r.name) && inDepts(r.dept)))).map(r => ({ date: r.date || r.dateStart || '', dept: r.dept || '', items: r.itemsStr ? r.itemsStr : Array.isArray(r.items) ? r.items.map(i => (i.name || i.item || '') + (i.qty ? 'x' + i.qty : '')).join(', ') : String(r.items || r.item || ''), pdf: r.pdfFileName || '', ym: r.pdfYm || '' }))
         .sort((a, b) => String(b.date).localeCompare(String(a.date))),
       moves: myMoves.map(m => {
         const cf = mvc[pkey_(m.no, m.name) + '|' + normDept_(deptAlias_(m.to)) + '|' + m.date];
@@ -5167,8 +5203,8 @@ function eduExclude_(req, s) {
   const name = String(req.name || '').trim(), dept = String(req.dept || '').trim(), no = String(req.no || '').trim();
   if (!name || !dept) return { success: false, error: '직원을 고르세요' };
   if (s.role === 'dept' && !sameDept_(dept, s.dept)) return { success: false, status: 403, error: '다른 부서 직원입니다' };
-  const emp = (readEmployees_() || []).map(e => Object.assign({}, e, { dept: deptAlias_(e.dept) }))
-    .find(e => e.name === name && sameDept_(e.dept, dept) && (!no || !e.empNo || e.empNo === no));
+  const emp0 = (readEmployees_() || []).map(e => Object.assign({}, e, { dept: deptAlias_(e.dept) }));
+  const emp = findEmpByName_(emp0, name, e => sameDept_(e.dept, dept) && (!no || !e.empNo || e.empNo === no));
   if (!emp) return { success: false, error: '직원목록에서 찾지 못했습니다' };
   const sh = eduSheet_(EXCL_SHEET, EXCL_HEADER);
   const today = todayKst_();
@@ -5238,6 +5274,11 @@ function eduManual_(req) {
     let cand = valid(no) ? emps.filter(e => e.empNo === no && e.name === name) : [];
     if (!cand.length && dept) cand = emps.filter(e => e.name === name && baseDept_(e.dept) === baseDept_(dept));
     if (!cand.length && !dept) cand = emps.filter(e => e.name === name);
+    // v21.100 구분 글자 없이 적은 이름 (박서영 → 박서영A)
+    const bn = baseName_(name);
+    if (!cand.length && valid(no)) cand = emps.filter(e => e.empNo === no && baseName_(e.name) === bn);
+    if (!cand.length && dept) cand = emps.filter(e => baseName_(e.name) === bn && baseDept_(e.dept) === baseDept_(dept));
+    if (!cand.length && !dept) cand = emps.filter(e => baseName_(e.name) === bn);
     if (cand.length !== 1) return Object.assign(r, { ok: false, reason: cand.length ? '동명이인 ' + cand.length + '명 — 사번 · 부서를 적으세요' : '재직 직원에서 못 찾음' });
     const e = cand[0];
     const type = /특별/.test(x.type) ? '특별안전보건교육' : 'MSDS교육';
