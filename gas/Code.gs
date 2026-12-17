@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.88 (2026-12-15)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.91 (2026-12-16)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -2062,7 +2062,7 @@ function clearHrCredentials() {
 // ════════════════════════════════════════════════════════════════
 const NH_SHEET = '신규입사알림';
 const NH_HEADER = ['알림ID','생성일시','사번','이름','부서','입사일','취급물질','부서장이메일','최초발송','최근재알림',
-                   '재알림횟수','회신일시','취급여부','회신메모','교육일지제출일','상태','교육기한','삭제전상태','삭제일시','구분','이전부서'];   // v21.30 구분: 비우면 신규입사 · '부서이동' (입사일 칸 = 이동일)
+                   '재알림횟수','회신일시','취급여부','회신메모','교육일지제출일','상태','교육기한','삭제전상태','삭제일시','구분','이전부서','관리자알림'];   // v21.91 관리자알림: 보건관리자에게 메일 보낸 시각   // v21.30 구분: 비우면 신규입사 · '부서이동' (입사일 칸 = 이동일)
 // v21.8 관리자 삭제: 시트에서 지우지 않고 상태 '삭제됨' (재알림 · 부서 화면 · 대시보드에서 빠짐, 다시 감지돼도 새로 만들지 않음, 되살리기 가능)
 const NH_DELETED = '삭제됨';
 const EDU_PERIOD_DAYS = 3;   // 입사일로부터 3일 안에 교육
@@ -2185,9 +2185,11 @@ function detectNewHiresLocked_() {
   try {
     st = eduStatus_({ role: 'admin' });
     todo = {};
-    (st.people || []).forEach(p => { if (p.status === '미이수' || p.status === '진행중') { todo[(p.no || '') + '|' + p.name] = p; todo['|' + p.name + '|' + p.dept] = p; } });
+    /* v21.91 '이수'도 넣음: 인사 등록(다음날 동기화) 전에 부서가 교육일지를 먼저 내면 이수로 빠져 알림 줄이 아예 안 생겼음
+       (12-01 · 12-07 입사자 — 화면에 11-16 뒤 입사자가 없던 원인) → 줄은 만들고 메일만 보내지 않음 */
+    (st.people || []).forEach(p => { if (p.status === '미이수' || p.status === '진행중' || p.status === '이수') { todo[(p.no || '') + '|' + p.name] = p; todo['|' + p.name + '|' + p.dept] = p; } });
   } catch (_) { todo = null; }
-  const created = [];
+  const created = [], mailRows = [];
   // v21.65 인사 등록 전에 부서가 교육일지를 낸 신규입사자: 부서장 메일(신규입사 · 화학물질 취급 확인)을 보내지 않음
   //   (같은 이름 · 같은 부서 · 입사 30일 전 이후 일지. 교육 현황이 미이수/진행중이면 알림 줄만 '교육완료'로 남기고, 일지 종류가 다르면 맞추기에서 '교육대기'로 바뀜)
   let ledg = [];
@@ -2200,7 +2202,8 @@ function detectNewHiresLocked_() {
     if (isNaN(jd.getTime()) || jd < from) return;
     const chems = chemsForDept_(map, e.dept);
     if (!chems) return;
-    if (todo && !todo[(e.empNo || '') + '|' + e.name] && !todo['|' + e.name + '|' + e.dept]) return;   // 대상 아님 · 이미 이수
+    const tp = todo ? (todo[(e.empNo || '') + '|' + e.name] || todo['|' + e.name + '|' + e.dept]) : null;
+    if (todo && !tp) return;   // 교육 대상 아님 (규칙 · 개별 제외)
     const key = nhKey_({ '사번': e.empNo, '이름': e.name, '부서': e.dept });
     if (existing.has(key)) return;
     existing.add(key);
@@ -2208,7 +2211,8 @@ function detectNewHiresLocked_() {
                 '생성일시': nowKst_(), '사번': e.empNo, '이름': e.name, '부서': e.dept, '입사일': normDate_(e.joinDate),
                 '취급물질': chems.slice(0, 30).join(', '), '부서장이메일': deptEmail_(e.dept), '재알림횟수': '0',
                 '교육기한': addDays_(normDate_(e.joinDate), EDU_PERIOD_DAYS) };
-    const jd0 = journalOf(e);
+    let jd0 = journalOf(e);
+    if (!jd0 && tp && tp.status === '이수') jd0 = tp.lastEdu || todayKst_();   // v21.91 교육 현황 이수 (이전 부서 · 수기 기록 포함)
     if (jd0) {   // v21.65 이미 교육일지 제출 → 메일 없이 기록만
       Object.assign(o, { '상태': '취급-교육완료', '취급여부': '예', '교육일지제출일': jd0, '회신메모': '알림 전 교육일지 제출로 확인 — 메일 보내지 않음' });
     }
@@ -2217,6 +2221,7 @@ function detectNewHiresLocked_() {
     if (!jd0) {
       o['상태'] = nhSend_(o, false) ? '회신대기' : '이메일없음';
       if (o['상태'] === '회신대기') o['최초발송'] = nowKst_();
+      mailRows.push(o);
     }
     nhWrite_(o);
     created.push({ name: o['이름'], dept: o['부서'], status: o['상태'], noMail: !!jd0 });
@@ -2244,10 +2249,33 @@ function detectNewHiresLocked_() {
       o['상태'] = nhSend_(o, false) ? '회신대기' : '이메일없음';
       if (o['상태'] === '회신대기') o['최초발송'] = nowKst_();
       nhWrite_(o);
+      mailRows.push(o);
       created.push({ name: o['이름'], dept: o['부서'], status: o['상태'], kind: '부서이동', from: m.from });
     });
   } catch (_) {}
+  try { nhAdminMail_(mailRows); } catch (_) {}   // v21.91 보건관리자에게도 메일 (교육일지가 이미 있는 사람은 빼고)
   return created;
+}
+
+/* v21.91 신규입사 · 부서이동 알림이 새로 생기면 보건관리자에게 한 통 (이번 확인에서 생긴 것만 · 일지 있는 사람 제외)
+   · 메일에는 이름을 적지 않음 (부서 · 입사일 · 교육 기한 · 부서장 메일 여부) → 이름은 앱 [신규입사 알림]에서
+   · 보낸 시각은 줄마다 '관리자알림'에 남김 (화면 '메일' 칸) */
+function nhAdminMail_(rows) {
+  rows = (rows || []).filter(o => o && !o['교육일지제출일']);
+  if (!rows.length) return 0;
+  const cfg = sysCfg_();
+  if (!cfg.adminEmail) return 0;
+  const esc = v => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const tr = rows.map(o => '<tr><td>' + (o['구분'] === '부서이동' ? '부서이동' : '신규입사') + '</td><td>' + esc(o['부서']) + '</td><td>' + esc(o['입사일']) + '</td><td><b>' + esc(o['교육기한']) + '</b></td><td>' +
+    (o['최초발송'] ? '보냄' : '부서장 이메일 없음') + '</td></tr>').join('');
+  const link = cfg.appUrl ? '<p><a href="' + esc(cfg.appUrl) + '">앱 열기</a> → 관리자 모드 → 신규입사 알림</p>' : '<p>관리자 모드 → 신규입사 알림에서 이름을 확인하세요.</p>';
+  MailApp.sendEmail({ to: cfg.adminEmail, name: '부민병원 보건관리', subject: '[보건관리] 교육 대상 신규입사 · 부서이동 ' + rows.length + '명 발견',
+    htmlBody: '<div style="font-family:sans-serif;font-size:14px;line-height:1.6"><p>유해화학물질 교육 대상 부서에 새로 온 직원이 있습니다. 아직 교육일지가 없습니다.</p>' +
+      '<table style="border-collapse:collapse" cellpadding="6" border="1"><tr><th>구분</th><th>부서</th><th>입사일(이동일)</th><th>교육 기한</th><th>부서장 메일</th></tr>' + tr + '</table>' +
+      link + '<p style="color:#64748b;font-size:12px">이 메일에는 이름을 적지 않습니다. 확인 전에 교육일지가 이미 있는 직원은 메일 없이 목록에만 남깁니다.</p></div>' });
+  const at = nowKst_();
+  rows.forEach(o => { if (o._row) { o['관리자알림'] = at; nhWrite_(o); } });
+  return rows.length;
 }
 
 function addDays_(ymd, n) {
@@ -4681,7 +4709,13 @@ function dashToday_() {
     const all = nhRows_().filter(o => o['상태'] !== NH_DELETED);
     out.nhTotal = all.length;
     out.nhWait = all.filter(o => ['회신대기', '이메일없음', '취급-교육대기'].indexOf(o['상태']) >= 0)
-      .map(o => ({ '상태': o['상태'], '부서': o['부서'], '이름': o['이름'], '입사일': o['입사일'], '교육기한': o['교육기한'], '구분': o['구분'] || '', '이전부서': o['이전부서'] || '' }));
+      .map(o => ({ '상태': o['상태'], '부서': o['부서'], '이름': o['이름'], '입사일': o['입사일'], '교육기한': o['교육기한'], '구분': o['구분'] || '', '이전부서': o['이전부서'] || '',
+                   '생성일시': o['생성일시'], '최초발송': o['최초발송'] || '', '관리자알림': o['관리자알림'] || '', '교육일지제출일': o['교육일지제출일'] || '', '회신메모': o['회신메모'] || '' }));
+    // v21.91 최근 14일 안에 발견한 신규입사 · 부서이동 (교육일지가 있어 메일을 안 보낸 사람 포함) → 대시보드 '새로 발견'
+    const since = addDays_(out.today, -14);
+    out.nhRecent = all.filter(o => String(o['생성일시']).slice(0, 10) >= since).reverse().slice(0, 30)
+      .map(o => ({ '상태': o['상태'], '부서': o['부서'], '이름': o['이름'], '입사일': o['입사일'], '교육기한': o['교육기한'], '구분': o['구분'] || '',
+                   '생성일시': o['생성일시'], '최초발송': o['최초발송'] || '', '관리자알림': o['관리자알림'] || '', '교육일지제출일': o['교육일지제출일'] || '', '회신메모': o['회신메모'] || '' }));
   } catch (_) {}
   return out;
 }
