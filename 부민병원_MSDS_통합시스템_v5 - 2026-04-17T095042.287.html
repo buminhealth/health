@@ -5603,6 +5603,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         }).join('') + '</table></div>' : '') +
       '<div style="border-top:1px solid #DDDBD5;padding-top:10px"><b style="font-size:14px">' + (edit ? '대상 고치기 · ' + esc(cur.chem) + ' (' + esc(cur.dept) + ')' : '새 물질 등록') + '</b>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">' +
+        (edit && cur.appDept && cur.appDept !== cur.dept ? '<span style="font-size:13px;color:#5A5650">직원 부서: ' + esc(cur.appDept) + ' (부서매핑)</span>' : '') +
         (edit ? '' : '<input id="nc-chem" placeholder="물질(제품) 이름" style="' + IN + ';width:200px">' +
           '<select id="nc-dept" style="' + IN + '"><option value="">사용 부서</option>' + depts.concat(['병동']).map(function(d){ return '<option>' + esc(d) + '</option>'; }).join('') + '</select>') +
         '<label style="font-size:13px"><input type="radio" name="nc-scope" value="all"' + (cur.who.length ? '' : ' checked') + '> 부서 전체가 지금 사용</label>' +
@@ -5610,12 +5611,14 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       '<div id="nc-pick"' + (cur.who.length ? '' : ' hidden') + '>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><input id="nc-q" type="search" placeholder="이름 · 사번 찾기" style="' + IN + ';width:180px">' +
         '<label style="font-size:13px">부서 전체 사용 시작일 <input id="nc-all" type="date" value="' + esc(cur.allFrom || '') + '" style="' + IN + '"></label><span style="font-size:12px;color:#5A5650">비우면 고른 직원만 계속</span></div>' +
-        '<div id="nc-list" style="max-height:240px;overflow:auto;border:1px solid #ECEBE7;border-radius:6px;background:#fff;padding:6px"></div></div>' +
+        '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><button type="button" class="eb-btn" id="nc-selall">보이는 직원 전체 선택</button><button type="button" class="eb-btn" id="nc-selnone">선택 해제</button><span id="nc-cnt" style="font-size:13px;color:#345C12;font-weight:700"></span></div>' +
+        '<div id="nc-list" style="max-height:280px;overflow:auto;border:1px solid #ECEBE7;border-radius:6px;background:#fff;padding:6px"></div></div>' +
       '<div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="eb-btn" id="nc-save" style="background:#4C8A1D;color:#fff;border-color:#4C8A1D">' + (edit ? '저장' : '등록') + '</button>' +
         (edit ? '<button type="button" class="eb-btn" id="nc-cancel">새 물질 등록으로</button>' : '') + '<button type="button" class="eb-btn" id="nc-close">닫기</button></div></div></div>';
     var picked = {}; cur.who.forEach(function(w){ picked[w] = 1; });
-    var deptOf = function(){ return edit ? cur.dept : (document.getElementById('nc-dept') || {}).value || ''; };
-    var inDept = function(p, d){ return d === '병동' ? /병동/.test(p.dept) : p.dept === d; };
+    var deptOf = function(){ return edit ? (cur.appDept || cur.dept) : (document.getElementById('nc-dept') || {}).value || ''; };
+    var nd = function(v){ return String(v || '').replace(/\s+/g, ''); };
+    var inDept = function(p, d){ return d === '병동' ? /병동/.test(p.dept) : nd(p.dept) === nd(d) || nd(p.unit) === nd(d); };
     function list(){
       var d = deptOf(), q = ((document.getElementById('nc-q') || {}).value || '').trim();
       var P = (edu.people || []).filter(function(p){ return d && inDept(p, d) && p.status !== '제외' && (!q || String(p.name).indexOf(q) >= 0 || String(p.no || '').indexOf(q) >= 0); });
@@ -5624,13 +5627,17 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         var k = p.no || p.name;
         return '<label style="display:flex;gap:8px;align-items:center;padding:4px 6px;font-size:13px"><input type="checkbox" data-ncw="' + esc(k) + '"' + (picked[k] ? ' checked' : '') + '> <b>' + bmNameHtml(p.name) + '</b> <span style="color:#5A5650">' + esc(p.dept) + (p.job ? ' · ' + esc(p.job) : '') + ' · 입사 ' + esc(p.joinDate || '-') + '</span></label>';
       }).join('') || '<div style="color:#5A5650;font-size:13px;padding:6px">직원이 없습니다</div>';
-      box.querySelectorAll('[data-ncw]').forEach(function(x){ x.onchange = function(){ var k = x.getAttribute('data-ncw'); if(x.checked) picked[k] = 1; else delete picked[k]; }; });
+      box.querySelectorAll('[data-ncw]').forEach(function(x){ x.onchange = function(){ var k = x.getAttribute('data-ncw'); if(x.checked) picked[k] = 1; else delete picked[k]; cnt2(); }; });
+      cnt2();
     }
+    function cnt2(){ var el = document.getElementById('nc-cnt'); if(el) el.textContent = Object.keys(picked).length ? Object.keys(picked).length + '명 선택' : ''; }
+    document.getElementById('nc-selall').onclick = function(){ document.querySelectorAll('#nc-list [data-ncw]').forEach(function(x){ x.checked = true; picked[x.getAttribute('data-ncw')] = 1; }); cnt2(); };
+    document.getElementById('nc-selnone').onclick = function(){ picked = {}; document.querySelectorAll('#nc-list [data-ncw]').forEach(function(x){ x.checked = false; }); cnt2(); };
     host.querySelectorAll('input[name="nc-scope"]').forEach(function(r){ r.onchange = function(){ document.getElementById('nc-pick').hidden = r.value !== 'pick' || !r.checked; list(); }; });
     var dsel = document.getElementById('nc-dept'); if(dsel) dsel.onchange = list;
     document.getElementById('nc-q').oninput = list;
     list();
-    host.querySelectorAll('[data-ncedit]').forEach(function(b){ b.onclick = function(){ var n = L[+b.getAttribute('data-ncedit')]; ncUI({ row: n.row, chem: n.chem, dept: n.dept, who: n.who.slice(), allFrom: n.allFrom }); }; });
+    host.querySelectorAll('[data-ncedit]').forEach(function(b){ b.onclick = function(){ var n = L[+b.getAttribute('data-ncedit')]; ncUI({ row: n.row, chem: n.chem, dept: n.dept, appDept: n.appDept || n.dept, who: n.who.slice(), allFrom: n.allFrom }); }; });
     document.getElementById('nc-close').onclick = function(){ host.innerHTML = ''; host.removeAttribute('data-mode'); };
     var cc = document.getElementById('nc-cancel'); if(cc) cc.onclick = function(){ ncUI(); };
     document.getElementById('nc-save').onclick = async function(){
@@ -5871,7 +5878,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.102';
+  var SERVER_EXPECT = 'v21.103';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
