@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.102 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.103 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -4357,7 +4357,7 @@ function newChemAllMail_() {
   let sent = 0;
   due.forEach(n => {
     const left = (st.people || []).filter(p => (p.newChem || []).some(c => c.row === n.row && !c.done)).length;
-    const to = [deptEmail_(n.dept), cfg.adminEmail].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+    const to = [deptEmail_(deptAlias_(n.dept)) || deptEmail_(n.dept), cfg.adminEmail].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
     if (to.length) {
       MailApp.sendEmail({ to: to.join(','), name: '부민병원 보건관리', subject: '[보건관리] 새 물질 ' + n.chem + ' — ' + n.dept + ' 전체 사용 ' + n.allFrom + ' 시작 · 교육 필요 ' + left + '명',
         htmlBody: '<div style="font-family:sans-serif;font-size:14px;line-height:1.6"><p>' + n.dept + '에서 지금 일부 직원만 쓰던 새 물질 <b>' + n.chem + '</b>을(를) <b>' + n.allFrom + '</b>부터 부서 전체가 사용합니다.</p>' +
@@ -4735,7 +4735,8 @@ function eduStatus_(s) {
     }
     // 새 물질 교육
     const ncPick = n => n.who.indexOf(String(e.empNo || '')) >= 0 || n.who.indexOf(e.name) >= 0 || n.who.indexOf(baseName_(e.name)) >= 0;
-    p.newChem = newChems.filter(n => (sameDept_(n.dept, e.dept) || (n.dept === '병동' && (WARDS.some(w => sameDept_(w, e.dept)) || /병동/.test(e.dept))))
+    // v21.103 새 물질 부서가 인사 사이트 이름(진단검사의학실)이어도 부서매핑으로 앱 부서(진단검사의학과)와 맞춤 — 예전엔 대상 0명
+    p.newChem = newChems.filter(n => (sameDept_(deptAlias_(n.dept), e.dept) || sameDept_(n.dept, e.dept) || (n.dept === '병동' && (WARDS.some(w => sameDept_(w, e.dept)) || /병동/.test(e.dept))))
                                    && !(e.joinDate && e.joinDate >= n.date))
       .map(n => {
         const done = mine.some(r => r.ds >= n.date && normChem_(r.chem).indexOf(normChem_(n.chem)) >= 0);
@@ -4779,7 +4780,7 @@ function eduStatus_(s) {
     });
   }
   return { success: true, today: today, serverVersion: SERVER_VERSION, people: people, resigned: resigned, noMismatch: noMismatch,
-           newChems: newChems.filter(n => n.date >= addDays_(today, -365) || (n.allFrom && n.allFrom >= today)).map(n => ({ row: n.row, date: n.date, chem: n.chem, dept: n.dept, due: n.due, who: n.who, allFrom: n.allFrom, src: String(n.src || '') })), depts: Object.keys(depts).sort().map(k => depts[k]), ruleHits: hits,
+           newChems: newChems.filter(n => n.date >= addDays_(today, -365) || (n.allFrom && n.allFrom >= today)).map(n => ({ row: n.row, date: n.date, chem: n.chem, dept: n.dept, appDept: deptAlias_(n.dept), due: n.due, who: n.who, allFrom: n.allFrom, src: String(n.src || '') })), depts: Object.keys(depts).sort().map(k => depts[k]), ruleHits: hits,
            unitOptions: Object.keys(map).filter(k => k !== '병동').sort(),
            rules: { specialHours: SPECIAL_HOURS, online: SPECIAL_ONLINE, months: SPECIAL_MONTHS, newChemDays: NEWCHEM_DAYS } };
 }
