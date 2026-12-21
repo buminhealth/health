@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.100 (2026-12-17)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.102 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -205,7 +205,7 @@ function doPost(e) {
       case 'help.ask': case 'help.meta': case 'help.lawRefresh': case 'help.faqList': case 'help.faqSave': case 'kosha.status': case 'kosha.setKey': case 'kosha.saveApis': case 'kosha.test':
                         result = helpOp_(req, s); break;
       case 'edu.dupes': case 'edu.dedupe': case 'edu.status': case 'edu.exclude': case 'edu.askMail': case 'edu.newChem':
-      case 'edu.rules': case 'edu.saveRules': case 'dept.saveMap': case 'edu.manual': case 'edu.unit': case 'edu.manualDelete': case 'edu.moveOk':
+      case 'edu.rules': case 'edu.saveRules': case 'dept.saveMap': case 'edu.manual': case 'edu.unit': case 'edu.manualDelete': case 'edu.moveOk': case 'edu.fixNo': case 'edu.newChemTarget':
                         result = eduOp_(req, s); break;
       default:          result = { success: false, error: 'unknown op: ' + req.op };
     }
@@ -1998,13 +1998,41 @@ function applyLeaveStatus_(onLeave) {
   const idx = empColIndex_(data[0]);
   if (idx.empNo < 0 || idx.status < 0) return 0;
   let n = 0;
+  const logs = [];
   for (let i = 1; i < data.length; i++) {
     const st = String(data[i][idx.status] || ''), code = String(data[i][idx.empNo] || '').trim();
     if (!code || /퇴사|퇴직/.test(st)) continue;
     const want = onLeave[code] ? '휴직(' + onLeave[code] + ')' : (/^휴직/.test(st) ? '재직' : st);
-    if (want !== st) { sh.getRange(i + 1, idx.status + 1).setValue(want); n++; }
+    if (want !== st) {
+      sh.getRange(i + 1, idx.status + 1).setValue(want); n++;
+      // v21.101 휴직 시작 · 복직도 직원동기화기록에 남김 (예전엔 기록 없이 상태만 바뀌어 원인 추적이 안 됨 · 복직일로 교육 기한 계산)
+      logs.push([/휴직/.test(want) ? '휴직' : '복직', code, String(data[i][idx.name] || ''), String(data[i][idx.dept] || ''), '재직상태 ' + (st || '빈칸') + ' → ' + want]);
+    }
   }
+  if (logs.length) try { empLogAppend_(logs); } catch (_) {}
   return n;
+}
+// v21.101 요약 없이 바뀐 사람 줄만 직원동기화기록에 추가
+function empLogAppend_(chg) {
+  let sh = SS.getSheetByName(EMP_LOG);
+  if (!sh) { sh = SS.insertSheet(EMP_LOG); sh.appendRow(EMP_LOG_HEADER); sh.setFrozenRows(1); }
+  const now = nowKst_().replace('T', ' ');
+  const rows = chg.slice(0, 500).map(c => [now, EMP_SYNC_MODE].concat(c.map(v => safeCell_(String(v == null ? '' : v)))));
+  rows.forEach(r => { r[3] = r[3] ? "'" + String(r[3]).replace(/^'/, '') : ''; });
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, EMP_LOG_HEADER.length).setValues(rows);
+}
+// v21.101 복직일: 직원동기화기록에서 휴직 → 재직 으로 바뀐 날 (사번 → 가장 최근 날짜)
+function returnDates_() {
+  const out = {};
+  const sh = SS.getSheetByName(EMP_LOG);
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, EMP_LOG_HEADER.length).getDisplayValues().forEach(r => {
+    const no = String(r[3] || '').replace(/^'/, '').trim(), txt = String(r[6] || '');
+    if (!no || !(String(r[2]).trim() === '복직' || /휴직[^·→]*→\s*재직/.test(txt))) return;
+    const d = normDate_(String(r[0]).slice(0, 10)) || String(r[0]).slice(0, 10);
+    if (!out[no] || out[no] < d) out[no] = d;
+  });
+  return out;
 }
 
 // 메뉴 ④ 1/5 입력 → 연결 정보. 사이트 주소(https://○○.web.app)면 Firebase 호스팅의
@@ -2218,21 +2246,29 @@ function detectNewHiresLocked_() {
   try { ownJ = ledgerOwners_(ledg, empAll.filter(e => !isResigned_(e) && e.dept)); } catch (_) {}
   const journalOf = e => (ownJ.get(e) || []).filter(r => String(r.ds).slice(0, 10) >= addDays_(normDate_(e.joinDate), -NH_LATE_DAYS))
     .map(r => String(r.ds).slice(0, 10)).sort()[0] || '';
+  let backOf = {};
+  try { backOf = returnDates_(); } catch (_) {}
+  const fromYmd0 = Utilities.formatDate(from, TZ, 'yyyy-MM-dd');
   empAll.forEach(e => {
     if (isResigned_(e) || !e.joinDate) return;
+    if (/휴직/.test(e.status || '')) return;   // v21.101 휴직 중: 교육할 수 없으므로 알림 보류 (복직하면 아래 복직자로 알림)
     const jd = new Date(normDate_(e.joinDate) + 'T00:00:00');
-    if (isNaN(jd.getTime()) || jd < from) return;
+    const back = /^\d{6,}$/.test(String(e.empNo || '')) && backOf[e.empNo] >= fromYmd0 && backOf[e.empNo] > normDate_(e.joinDate) ? backOf[e.empNo] : '';
+    if (isNaN(jd.getTime()) || (jd < from && !back)) return;
     const chems = chemsForDept_(map, e.dept);
     if (!chems) return;
     const tp = todo ? (todo[(e.empNo || '') + '|' + e.name] || todo['|' + e.name + '|' + e.dept]) : null;
     if (todo && !tp) return;   // 교육 대상 아님 (규칙 · 개별 제외)
+    const isBack = back && jd < from;   // 입사는 오래전 · 최근 복직
+    if (isBack && tp && tp.status === '이수') return;   // 복직자는 교육 기록이 없을 때만
     const key = nhKey_({ '사번': e.empNo, '이름': e.name, '부서': e.dept });
     if (existing.has(key)) return;
     existing.add(key);
     const o = { '알림ID': 'NH' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-                '생성일시': nowKst_(), '사번': e.empNo, '이름': e.name, '부서': e.dept, '입사일': normDate_(e.joinDate),
+                '생성일시': nowKst_(), '사번': e.empNo, '이름': e.name, '부서': e.dept, '입사일': isBack ? back : normDate_(e.joinDate),
                 '취급물질': chems.slice(0, 30).join(', '), '부서장이메일': deptEmail_(e.dept), '재알림횟수': '0',
-                '교육기한': addDays_(normDate_(e.joinDate), EDU_PERIOD_DAYS) };
+                '교육기한': addDays_(isBack ? back : normDate_(e.joinDate), EDU_PERIOD_DAYS) };
+    if (isBack) { o['구분'] = '복직'; o['회신메모'] = '복직 (입사 ' + normDate_(e.joinDate) + ') · 교육 기록 없음'; }
     let jd0 = journalOf(e);
     if (!jd0 && tp && tp.status === '이수') jd0 = tp.lastEdu || todayKst_();   // v21.91 교육 현황 이수 (이전 부서 · 수기 기록 포함)
     if (jd0) {   // v21.65 이미 교육일지 제출 → 메일 없이 기록만
@@ -2288,7 +2324,7 @@ function nhAdminMail_(rows) {
   const cfg = sysCfg_();
   if (!cfg.adminEmail) return 0;
   const esc = v => String(v || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const tr = rows.map(o => '<tr><td>' + (o['구분'] === '부서이동' ? '부서이동' : '신규입사') + '</td><td>' + esc(o['부서']) + '</td><td>' + esc(o['입사일']) + '</td><td><b>' + esc(o['교육기한']) + '</b></td><td>' +
+  const tr = rows.map(o => '<tr><td>' + (o['구분'] === '부서이동' || o['구분'] === '복직' ? o['구분'] : '신규입사') + '</td><td>' + esc(o['부서']) + '</td><td>' + esc(o['입사일']) + '</td><td><b>' + esc(o['교육기한']) + '</b></td><td>' +
     (o['최초발송'] ? '보냄' : '부서장 이메일 없음') + '</td></tr>').join('');
   const link = cfg.appUrl ? '<p><a href="' + esc(cfg.appUrl) + '">앱 열기</a> → 관리자 모드 → 신규입사 알림</p>' : '<p>관리자 모드 → 신규입사 알림에서 이름을 확인하세요.</p>';
   MailApp.sendEmail({ to: cfg.adminEmail, name: '부민병원 보건관리', subject: '[보건관리] 교육 대상 신규입사 · 부서이동 ' + rows.length + '명 발견',
@@ -2316,18 +2352,19 @@ function nhSend_(o, isReminder) {
     '<div style="font-family:sans-serif;font-size:14px;line-height:1.6">' +
     (isReminder ? '<p style="color:#b91c1c"><b>[재알림] 아직 회신이 없어 다시 보내드립니다.</b></p>' : '') +
     (mv ? '<p>' + esc(o['부서']) + ' 부서장님, 유해화학물질 사용 부서로 <b>부서이동</b>한 직원이 있습니다. 이전 부서 교육에 이 부서 물질이 없어 <b>작업내용 변경 시 교육</b>이 필요합니다.</p>'
+        : o['구분'] === '복직' ? '<p>' + esc(o['부서']) + ' 부서장님, 유해화학물질 사용 부서에 <b>복직</b>한 직원이 있습니다. 이 부서 물질 교육 기록이 없어 교육이 필요합니다.</p>'
         : '<p>' + esc(o['부서']) + ' 부서장님, 유해화학물질 사용 부서에 신규 입사자가 있습니다.</p>') +
     '<table style="border-collapse:collapse" cellpadding="6" border="1">' +
     '<tr><th align="left">이름</th><td>' + esc(o['이름']) + '</td></tr>' +
     (mv ? '<tr><th align="left">이전 부서</th><td>' + esc(o['이전부서']) + '</td></tr>' : '') +
-    '<tr><th align="left">' + (mv ? '이동일' : '입사일') + '</th><td>' + esc(o['입사일']) + '</td></tr>' +
-    '<tr><th align="left">교육 기한</th><td><b>' + esc(o['교육기한'] || addDays_(o['입사일'], EDU_PERIOD_DAYS)) + '</b> (' + (mv ? '이동일' : '입사일') + '로부터 ' + EDU_PERIOD_DAYS + '일)</td></tr>' +
+    '<tr><th align="left">' + (mv ? '이동일' : o['구분'] === '복직' ? '복직일' : '입사일') + '</th><td>' + esc(o['입사일']) + '</td></tr>' +
+    '<tr><th align="left">교육 기한</th><td><b>' + esc(o['교육기한'] || addDays_(o['입사일'], EDU_PERIOD_DAYS)) + '</b> (' + (mv ? '이동일' : o['구분'] === '복직' ? '복직일' : '입사일') + '로부터 ' + EDU_PERIOD_DAYS + '일)</td></tr>' +
     '<tr><th align="left">부서 사용 물질</th><td>' + esc(o['취급물질']) + '</td></tr></table>' +
     '<p>이 직원이 위 물질을 <b>취급하는지</b> 확인해 주세요. 취급하면 기한 안에 MSDS 교육을 하고 교육일지를 작성해 주세요.</p>' +
     (link ? '<p><a href="' + esc(link) + '" style="display:inline-block;background:#1c3557;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">확인하기</a></p>'
           : '<p>앱에 부서 PIN으로 로그인하면 확인 요청이 표시됩니다.</p>') +
     '<p style="color:#64748b;font-size:12px">부민병원 보건관리실 · 이 메일에 답장하지 말고 위 버튼으로 회신해 주세요.</p></div>';
-  const opts = { to: o['부서장이메일'], subject: (isReminder ? '[재알림] ' : '') + '[보건관리] ' + (mv ? '부서이동자' : '신규 입사자') + ' 유해화학물질 취급 확인 요청 - ' + o['이름'],
+  const opts = { to: o['부서장이메일'], subject: (isReminder ? '[재알림] ' : '') + '[보건관리] ' + (mv ? '부서이동자' : o['구분'] === '복직' ? '복직자' : '신규 입사자') + ' 유해화학물질 취급 확인 요청 - ' + o['이름'],
                  htmlBody: html, name: '부민병원 보건관리' };
   if (cfg.adminEmail) opts.replyTo = cfg.adminEmail;
   MailApp.sendEmail(opts);
@@ -2338,8 +2375,10 @@ function sendReminders_() {
   const cfg = sysCfg_();
   const now = Date.now();
   let sent = 0;
+  const onLeave = new Set((readEmployees_() || []).filter(e => /휴직/.test(e.status || '') && !isResigned_(e)).map(e => String(e.empNo || '')).filter(Boolean));
   nhRows_().forEach(o => {
     if (o['상태'] !== '회신대기') return;
+    if (o['사번'] && onLeave.has(String(o['사번']))) return;   // v21.101 휴직 중엔 재알림 보류
     const n = parseInt(o['재알림횟수'] || '0', 10);
     if (n >= NH_MAX_REMIND) return;
     const lastSent = new Date((o['최근재알림'] || o['최초발송']).replace(' ', 'T') + '+09:00').getTime();
@@ -2646,6 +2685,7 @@ function runAutoCheck_(forceFull) {
     out.error = msg;
     out.mailed = notifyHrFailure_(msg);
   }
+  try { out.newChemMailed = newChemAllMail_(); } catch (_) {}   // v21.102 새 물질 전체 사용 2주 전 알림
   out.reminded = sendReminders_();   // 자동 로그인으로 보낸 알림의 재알림
   out.reads = FB_READS;
   return out;
@@ -4195,7 +4235,10 @@ function eduDupes_() {
 //  · 새 물질: AI MSDS 검토에서 새 제품 · 성분을 승인하면 사용 부서에 교육 대상 생성 (기한: 취급 전 = 등록일)
 // ════════════════════════════════════════════════════════════════
 const EXCL_SHEET = '교육제외', EXCL_HEADER = ['사번', '이름', '부서', '사유', '확인자', '확인일', '경로', '해제일'];
-const NEWCHEM_SHEET = '새물질교육', NEWCHEM_HEADER = ['등록일', '물질', '부서', '기한', '출처', '비고'];
+const NEWCHEM_SHEET = '새물질교육', NEWCHEM_HEADER = ['등록일', '물질', '부서', '기한', '출처', '비고', '대상사번', '전체적용일', '전체알림'];
+// v21.102 새 물질을 일부 직원만 먼저 쓰는 경우: 대상사번(쉼표)만 지금 교육 · 전체적용일 14일 전부터 나머지도 교육 대상(기한 = 전체적용일)
+const NEWCHEM_ALL_LEAD = 14;
+const ymdOnly_ = v => { const d = normDate_(v); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ''; };
 const SPECIAL_HOURS = 16, SPECIAL_ONLINE = 8, SPECIAL_MONTHS = 3, NEWCHEM_DAYS = 0, NEWHIRE_WINDOW = 90;   // v21.2: 새 물질은 취급 전 교육 (사내 규정) → 기한 = 등록일
 
 function eduSheet_(name, header) {
@@ -4268,19 +4311,63 @@ function ledgerRows_() {
 function newChemRows_() {
   const sh = SS.getSheetByName(NEWCHEM_SHEET);
   if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, NEWCHEM_HEADER.length).getDisplayValues()
-    .filter(r => String(r[1]).trim() && String(r[2]).trim())
-    .map(r => ({ date: String(r[0]).trim(), chem: String(r[1]).trim(), dept: String(r[2]).trim(), due: String(r[3]).trim() || addDays_(String(r[0]).trim(), NEWCHEM_DAYS), src: r[4] }));
+  const w = Math.max(6, Math.min(NEWCHEM_HEADER.length, sh.getLastColumn()));
+  return sh.getRange(2, 1, sh.getLastRow() - 1, w).getDisplayValues()
+    .map((r, i) => [r, i + 2]).filter(([r]) => String(r[1]).trim() && String(r[2]).trim())
+    .map(([r, row]) => ({ row: row, date: String(r[0]).trim(), chem: String(r[1]).trim(), dept: String(r[2]).trim(), due: String(r[3]).trim() || addDays_(String(r[0]).trim(), NEWCHEM_DAYS), src: r[4], note: String(r[5] || ''),
+                          who: String(r[6] || '').split(/[,\s]+/).map(x => x.replace(/^'/, '').trim()).filter(Boolean), allFrom: ymdOnly_(String(r[7] || '').trim()), allMailed: String(r[8] || '').trim() }));
 }
-function newChemAdd_(chem, depts, src, note) {
+function newChemSheet_() {
   const sh = eduSheet_(NEWCHEM_SHEET, NEWCHEM_HEADER);
+  const h = sh.getRange(1, 1, 1, NEWCHEM_HEADER.length).getDisplayValues()[0];
+  if (NEWCHEM_HEADER.some((x, i) => String(h[i] || '').trim() !== x)) sh.getRange(1, 1, 1, NEWCHEM_HEADER.length).setValues([NEWCHEM_HEADER]);   // v21.102 예전 시트에 열 추가
+  return sh;
+}
+function newChemAdd_(chem, depts, src, note, who, allFrom) {
+  const sh = newChemSheet_();
   const today = todayKst_();
   const have = newChemRows_().map(x => normChem_(x.chem) + '|' + normDept_(x.dept) + '|' + x.date);
+  const w = (who || []).map(x => String(x).trim()).filter(Boolean).join(', '), af = w ? ymdOnly_(allFrom || '') : '';
   const rows = (depts || []).map(d => String(d).trim()).filter(Boolean)
     .filter(d => have.indexOf(normChem_(chem) + '|' + normDept_(d) + '|' + today) < 0)
-    .map(d => [today, chem, d, addDays_(today, NEWCHEM_DAYS), src || '', note || ''].map(safeCell_));
+    .map(d => [today, chem, d, addDays_(today, NEWCHEM_DAYS), src || '', note || '', w ? "'" + w : '', af, ''].map((v, i) => i === 6 ? v : safeCell_(v)));
   if (rows.length) { sh.getRange(sh.getLastRow() + 1, 1, rows.length, NEWCHEM_HEADER.length).setValues(rows); eduCacheClear_(); }
   return rows.length;
+}
+// v21.102 새 물질 대상 고치기: 지금 쓰는 직원(사번) · 부서 전체 사용 시작일 (비우면 전체 = 예전과 같음)
+function newChemTarget_(req) {
+  const row = parseInt(req.row, 10);
+  const cur = newChemRows_().find(x => x.row === row);
+  if (!cur || normChem_(cur.chem) !== normChem_(req.chem || '') || !sameDept_(cur.dept, req.dept || '')) return { success: false, error: '그 사이 새 물질 목록이 바뀌었습니다. 새로고침 후 다시 하세요' };
+  const who = (req.who || []).map(x => String(x).trim()).filter(Boolean);
+  const af = ymdOnly_(req.allFrom || '');
+  if (req.allFrom && !af) return { success: false, error: '전체 사용 시작일 형식 (예: 2027-05-01)' };
+  if (!who.length && af) return { success: false, error: '지금 쓰는 직원을 1명 이상 고르세요 (전체가 지금 쓰면 시작일을 비우세요)' };
+  const sh = newChemSheet_();
+  sh.getRange(row, 7, 1, 3).setValues([[who.length ? "'" + who.join(', ') : '', af, af === cur.allFrom ? cur.allMailed : '']]);
+  return { success: true, who: who.length, allFrom: af };
+}
+// v21.102 전체 사용 시작일 14일 전: 부서장 · 보건관리자에게 한 번 (인원 수만, 이름 없음)
+function newChemAllMail_() {
+  const today = todayKst_(), cfg = sysCfg_();
+  const due = newChemRows_().filter(n => n.who.length && n.allFrom && !n.allMailed && today >= addDays_(n.allFrom, -NEWCHEM_ALL_LEAD));
+  if (!due.length) return 0;
+  const st = eduStatus_({ role: 'admin' });
+  const sh = newChemSheet_();
+  let sent = 0;
+  due.forEach(n => {
+    const left = (st.people || []).filter(p => (p.newChem || []).some(c => c.row === n.row && !c.done)).length;
+    const to = [deptEmail_(n.dept), cfg.adminEmail].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+    if (to.length) {
+      MailApp.sendEmail({ to: to.join(','), name: '부민병원 보건관리', subject: '[보건관리] 새 물질 ' + n.chem + ' — ' + n.dept + ' 전체 사용 ' + n.allFrom + ' 시작 · 교육 필요 ' + left + '명',
+        htmlBody: '<div style="font-family:sans-serif;font-size:14px;line-height:1.6"><p>' + n.dept + '에서 지금 일부 직원만 쓰던 새 물질 <b>' + n.chem + '</b>을(를) <b>' + n.allFrom + '</b>부터 부서 전체가 사용합니다.</p>' +
+          '<p>아직 이 물질 교육 기록이 없는 직원: <b>' + left + '명</b> · 사용 시작 전까지 MSDS 교육을 하고 교육일지에 물질을 적어 주세요.</p>' +
+          '<p style="color:#64748b;font-size:12px">이름은 앱 교육 현황(새 물질 교육 대기)에서 확인하세요.</p></div>' });
+      sent++;
+    }
+    sh.getRange(n.row, 9).setValue(nowKst_());
+  });
+  return sent;
 }
 
 /* ── v20.3 교육 대상 규칙 (부서 · 직종별 예외) ──
@@ -4546,6 +4633,21 @@ function eduStatus_(s) {
     .map(e => Object.assign({}, e, { dept: deptAlias_(e.dept) }))
     .filter((e, i, a) => !/^\d{6,}$/.test(e.empNo) || a.map(x => x.empNo).lastIndexOf(e.empNo) === i);   // 직원목록에 같은 사번 줄이 두 번 → 아래(최근) 줄 한 명
   const own = ledgerOwners_(recs, emps);
+  /* v21.101 사번 불일치: 교육일지에 적힌 사번이 실제 주인(이름 · 부서 · 입사일로 맞춘 직원)과 다른 기록
+     (예: 중환자실 김현정A의 일지에 51병동 김현정 사번 → 예전 방식은 사번 주인을 이수로 봄) → 관리자 화면에 [사번 고치기] */
+  const noMismatch = [];
+  if (s.role === 'admin') {
+    const vno = v => /^\d{6,}$/.test(String(v || ''));
+    const byNoAll = {}; (readEmployees_() || []).forEach(e => { if (vno(e.empNo)) byNoAll[e.empNo] = e; });
+    own.forEach((rs, e) => rs.forEach(r => {
+      if (!vno(r.no) || !vno(e.empNo) || r.no === e.empNo) return;
+      const o = byNoAll[r.no] || {};
+      noMismatch.push({ row: r.row, ds: r.ds, dept: r.dept, name: r.name, join: r.join, recNo: r.no, otherName: o.name || '', otherDept: o.dept || '', otherStatus: o.status || '',
+                        toNo: e.empNo, toName: e.name, toDept: e.dept, toJoin: e.joinDate });
+    }));
+  }
+  let backOf = {};
+  try { backOf = returnDates_(); } catch (_) {}
   const lastMove = moveLatest_(), mvc = moveConfirms_();   // v21.25 부서이동 확인
   const people = [];
   emps.forEach(e => {
@@ -4602,7 +4704,16 @@ function eduStatus_(s) {
       if (mine.length) p.status = '이수';
       else { p.status = '미이수'; p.deadline = isNew ? addDays_(e.joinDate, EDU_PERIOD_DAYS) : ''; }
     }
+    // v21.101 복직: 복직일이 입사일 뒤면 교육 기한 = 복직일 + 기한 (휴직 중 지난 입사 기한으로 바로 '초과'가 되지 않게)
+    const back = /^\d{6,}$/.test(String(e.empNo || '')) ? backOf[e.empNo] : '';
+    if (back && p.status !== '이수' && !p.onLeave && back > normDate_(e.joinDate || '')) {
+      const d2 = addDays_(back, EDU_PERIOD_DAYS);
+      if (!p.deadline || p.deadline < d2) p.deadline = d2;
+      p.backDate = back;
+    }
     if (p.deadline && p.status !== '이수' && today > p.deadline) p.overdue = true;
+    // v21.101 휴직 중 미이수 · 진행중: 교육할 수 없으므로 기한 초과로 세지 않음 (복직하면 복직일부터 기한)
+    if (p.onLeave && p.status !== '이수') { p.leaveHold = true; delete p.overdue; }
     /* v21.25 부서이동 확인: 인사 사이트 동기화로 기록된 이동(부서이동기록) 뒤에
        · 새 부서에서 교육 기록이 있으면 → 확인 끝 (새 부서 교육)
        · 관리자 · 부서장이 [기존 교육으로 충분]을 눌렀으면 → 확인 끝 (미이수였다면 이수로)
@@ -4623,13 +4734,20 @@ function eduStatus_(s) {
       } else p.moveCheck = base;
     }
     // 새 물질 교육
+    const ncPick = n => n.who.indexOf(String(e.empNo || '')) >= 0 || n.who.indexOf(e.name) >= 0 || n.who.indexOf(baseName_(e.name)) >= 0;
     p.newChem = newChems.filter(n => (sameDept_(n.dept, e.dept) || (n.dept === '병동' && (WARDS.some(w => sameDept_(w, e.dept)) || /병동/.test(e.dept))))
                                    && !(e.joinDate && e.joinDate >= n.date))
       .map(n => {
         const done = mine.some(r => r.ds >= n.date && normChem_(r.chem).indexOf(normChem_(n.chem)) >= 0);
-        return { chem: n.chem, date: n.date, due: n.due, done: done, overdue: !done && today > n.due };
-      });
-    if (p.newChem.some(n => !n.done)) p.newChemPending = true;
+        // v21.102 일부 직원만 먼저: 고른 직원 = 지금 대상 / 나머지 = 전체 사용 시작일 14일 전부터 대상(기한 = 시작일) · 그 전엔 '사용 예정'만 표시
+        if (n.who.length && !ncPick(n)) {
+          if (!n.allFrom) return null;
+          if (today < addDays_(n.allFrom, -NEWCHEM_ALL_LEAD)) return { row: n.row, chem: n.chem, date: n.date, planned: n.allFrom, done: done };
+          return { row: n.row, chem: n.chem, date: n.date, due: n.allFrom, all: true, done: done, overdue: !done && today > n.allFrom };
+        }
+        return { row: n.row, chem: n.chem, date: n.date, due: n.due, pick: n.who.length ? true : undefined, done: done, overdue: !done && today > n.due };
+      }).filter(Boolean);
+    if (p.newChem.some(n => !n.done && !n.planned)) p.newChemPending = true;
     people.push(p);
   });
   const depts = {};
@@ -4660,7 +4778,8 @@ function eduStatus_(s) {
       resigned.push({ no: e.empNo, name: e.name, dept: d, joinDate: e.joinDate, leaveDate: e.leaveDate || '', records: rs.length, lastEdu: lr ? lr.ds : '', via: lr ? { kind: viaKind_(lr), dept: deptAlias_(lr.dept), type: lr.special ? '특별' : 'MSDS' } : null });
     });
   }
-  return { success: true, today: today, serverVersion: SERVER_VERSION, people: people, resigned: resigned, depts: Object.keys(depts).sort().map(k => depts[k]), ruleHits: hits,
+  return { success: true, today: today, serverVersion: SERVER_VERSION, people: people, resigned: resigned, noMismatch: noMismatch,
+           newChems: newChems.filter(n => n.date >= addDays_(today, -365) || (n.allFrom && n.allFrom >= today)).map(n => ({ row: n.row, date: n.date, chem: n.chem, dept: n.dept, due: n.due, who: n.who, allFrom: n.allFrom, src: String(n.src || '') })), depts: Object.keys(depts).sort().map(k => depts[k]), ruleHits: hits,
            unitOptions: Object.keys(map).filter(k => k !== '병동').sort(),
            rules: { specialHours: SPECIAL_HOURS, online: SPECIAL_ONLINE, months: SPECIAL_MONTHS, newChemDays: NEWCHEM_DAYS } };
 }
@@ -4714,6 +4833,22 @@ function moveConfirms_() {
   return m;
 }
 // [기존 교육으로 충분] — 관리자 · 그 부서장 / undo: 확인 취소
+// v21.101 교육일지 사번 고치기 (관리자): 적힌 사번(from)이 그대로이고 이름(구분 글자 뗀)이 새 사번(to) 직원과 같을 때만
+function eduFixNo_(req) {
+  const row = parseInt(req.row, 10), from = String(req.from || '').trim(), to = String(req.to || '').trim();
+  if (!(row >= 2) || !/^\d{6,}$/.test(to)) return { success: false, error: '고칠 기록을 고르세요' };
+  const sh = SS.getSheetByName('교육이력대장');
+  if (!sh || row > sh.getLastRow()) return { success: false, error: '교육이력대장에서 찾지 못했습니다' };
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
+  const cNo = h.indexOf('사번'), cNm = h.indexOf('성명');
+  if (cNo < 0 || cNm < 0) return { success: false, error: '교육이력대장에 사번 · 성명 열이 없습니다' };
+  const v = sh.getRange(row, 1, 1, h.length).getDisplayValues()[0];
+  if (String(v[cNo]).replace(/^'/, '').trim() !== from) return { success: false, error: '그 사이 기록이 바뀌었습니다. 새로고침 후 다시 하세요' };
+  const e = (readEmployees_() || []).find(x => x.empNo === to);
+  if (!e || baseName_(e.name) !== baseName_(v[cNm])) return { success: false, error: '이름이 다른 직원의 사번입니다' };
+  sh.getRange(row, cNo + 1).setValue("'" + to);
+  return { success: true, row: row, from: from, to: to };
+}
 function eduMoveOk_(req, s) {
   const name = String(req.name || '').trim(), dept = String(req.dept || '').trim(), no = String(req.no || '').trim();
   if (!name || !dept) return { success: false, error: '직원을 고르세요' };
@@ -5402,8 +5537,12 @@ function eduOp_(req, s) {
   const deny = requireAdmin_(s);
   if (deny) return deny;
   if (req.op === 'edu.askMail') return eduAskMail_(req);
+  if (req.op === 'edu.newChemTarget') { const r = newChemTarget_(req); if (r.success) eduCacheClear_(); return r; }
+  if (req.op === 'edu.fixNo') { const r = eduFixNo_(req); if (r.success) eduCacheClear_(); return r; }
   if (req.op === 'edu.newChem') {
-    const n = newChemAdd_(String(req.chem || '').trim(), req.depts || [], '관리자 등록', String(req.note || ''));
+    if (req.allFrom && !ymdOnly_(req.allFrom)) return { success: false, error: '전체 사용 시작일 형식 (예: 2027-05-01)' };
+    if (req.allFrom && !(req.who || []).length) return { success: false, error: '지금 쓰는 직원을 1명 이상 고르세요 (전체가 지금 쓰면 시작일을 비우세요)' };
+    const n = newChemAdd_(String(req.chem || '').trim(), req.depts || [], '관리자 등록', String(req.note || ''), req.who || [], req.allFrom || '');
     if (n) eduCacheClear_();
     return n ? { success: true, added: n } : { success: false, error: '물질명과 부서를 확인하세요 (같은 날 같은 등록은 한 번만)' };
   }
