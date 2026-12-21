@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.103 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.104 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -51,6 +51,7 @@ function onOpen() {
     .addItem('⑦ 안전보건공단 API 인증키 저장', 'saveKoshaKey')
     .addSeparator()
     .addItem('⑧ 월별 백업 지금 실행', 'monthlyBackup')
+    .addItem('⑨ 계정 이전: 옛 계정 데이터를 이 계정 드라이브로 옮기기', 'migrateData')
     .addToUi();
 }
 
@@ -113,6 +114,7 @@ function authorizeAll() {
   MailApp.getRemainingDailyQuota();
   UrlFetchApp.fetch('https://www.google.com', { muteHttpExceptions: true });
   ScriptApp.getProjectTriggers();
+  Logger.log('실행 계정: ' + meEmail_());
   Logger.log('권한 승인 완료 — 시트 메뉴 ④를 다시 실행하세요');
 }
 
@@ -184,6 +186,8 @@ function doPost(e) {
       case 'rec.withdraw': result = requireLogin_(s) || recWithdraw_(req, s); break;   // v21.66 부서: 결재 전 기록을 고쳐 다시 낼 때 예전 제출 거두기
       case 'backup.status': case 'backup.run': case 'backup.schedule':
                         result = requireAdmin_(s) || backupOp_(req); break;
+      case 'mig.status': case 'mig.start': case 'mig.resume':
+                        result = requireAdmin_(s) || migOp_(req); break;   // v21.104 계정 이전 (옛 주인 드라이브 → 새 주인 드라이브)
       case 'emp.status': case 'emp.sync': case 'emp.merge': case 'hr.fetch': case 'emp.review': case 'emp.purgePreview': case 'emp.purge':
       case 'nh.list': case 'nh.answer': case 'nh.resend': case 'nh.run': case 'nh.detect': case 'nh.add': case 'nh.delete': case 'nh.restore':
                         result = staffOp_(req, s); break;
@@ -391,7 +395,7 @@ function rootFolder_() {
 function getFolder_(segments, create) {
   const cache = CacheService.getScriptCache();
   let folder = rootFolder_();
-  let key = '';
+  let key = String(folder.getId()).slice(-10);   // v21.104 데이터 폴더가 바뀌면(계정 이전) 예전 폴더 기억을 쓰지 않음
   for (const seg of segments) {
     key += '/' + seg;
     const cached = cache.get('fid' + key);
@@ -444,13 +448,20 @@ function writeFile_(path, bytes, mime, dept) {
   const name = segs[segs.length - 1];
   const blob = Utilities.newBlob(bytes, mime, name);
   const sha = sha1HexBytes_(bytes);
+  migGuard_();
   const old = getFile_(path);
   let file;
   if (old) {
     const prevMeta = fileMeta_(old);
-    old.setTrashed(true);
-    file = folder.createFile(blob);
     dept = prevMeta.dept || dept;
+    // v21.104 기록(JSON) 파일은 같은 파일 내용만 바꿈 → 저장할 때마다 휴지통에 통째 사본이 쌓이지 않음 (setContent 10MB 제한 · 내 소유 파일만)
+    if (/json|text/.test(mime) && bytes.length < 9000000 && ownerOf_(old) === meEmail_()) {
+      try { old.setContent(Utilities.newBlob(bytes).getDataAsString('UTF-8')); file = old; } catch (_) { file = null; }
+    }
+    if (!file) {
+      file = folder.createFile(blob);
+      try { old.setTrashed(true); } catch (_) { try { old.setName(name + '.옛본'); } catch (__) {} }   // 남의 파일은 휴지통으로 못 보냄
+    }
   } else {
     file = folder.createFile(blob);
   }
@@ -678,6 +689,7 @@ function fsTrash_(req) {
   return { success: true, trashed: true, path: path };
 }
 function fsPut_(req, s) {
+  migGuard_();
   const path = normPath_(req.path);
   const isAdmin = s.role === 'admin';
 
@@ -2693,12 +2705,14 @@ function runAutoCheck_(forceFull) {
 
 // 자동 로그인이 될 때만 진행 (안 되면 아무 메일도 보내지 않음)
 function dailyCheck() {
+  if (notOwnerRun_()) return;   // v21.104 옛 주인 계정의 예약이면 지우고 멈춤
   ensurePmCheck_();
   if (hrAutoReady_()) runAutoCheck_();
 }
 // v21.20 오후 1시 한 번 더 확인 (아침 7시 이후 인사 사이트에 등록된 신규입사자를 그날 안에 잡음 — 부분 조회라 읽기 적음)
 //  · 아침 확인이 돌 때 오후 예약이 없으면 스스로 만듦 (메뉴 ⑤를 다시 누르지 않아도 됨)
 function dailyCheckPm() {
+  if (notOwnerRun_()) return;
   if (hrAutoReady_()) runAutoCheck_();
 }
 function ensurePmCheck_() {
@@ -4343,9 +4357,16 @@ function newChemTarget_(req) {
   const af = ymdOnly_(req.allFrom || '');
   if (req.allFrom && !af) return { success: false, error: '전체 사용 시작일 형식 (예: 2027-05-01)' };
   if (!who.length && af) return { success: false, error: '지금 쓰는 직원을 1명 이상 고르세요 (전체가 지금 쓰면 시작일을 비우세요)' };
+  // v21.104 부서도 고침 (예: 인사 사이트 이름 진단검사의학실 → 앱 부서 진단검사의학과)
+  const nd = String(req.newDept || '').trim();
+  if (nd && !sameDept_(nd, cur.dept)) {
+    if (newChemRows_().some(x => x.row !== row && x.date === cur.date && normChem_(x.chem) === normChem_(cur.chem) && sameDept_(x.dept, nd)))
+      return { success: false, error: '같은 날 같은 물질이 ' + nd + '에 이미 있습니다' };
+  }
   const sh = newChemSheet_();
+  if (nd && !sameDept_(nd, cur.dept)) sh.getRange(row, 3).setValue(safeCell_(nd));
   sh.getRange(row, 7, 1, 3).setValues([[who.length ? "'" + who.join(', ') : '', af, af === cur.allFrom ? cur.allMailed : '']]);
-  return { success: true, who: who.length, allFrom: af };
+  return { success: true, who: who.length, allFrom: af, dept: nd || cur.dept };
 }
 // v21.102 전체 사용 시작일 14일 전: 부서장 · 보건관리자에게 한 번 (인원 수만, 이름 없음)
 function newChemAllMail_() {
@@ -5049,6 +5070,7 @@ function annualReport_(req) {
     if (res.getResponseCode() !== 200) throw new Error((fmt === 'pdf' ? 'PDF' : '엑셀') + ' 변환 실패 (HTTP ' + res.getResponseCode() + ')');
     return res.getBlob();
   };
+  migGuard_();
   const dir = backupSub_(backupRoot_(), '연간 보고서');
   const save = blob => {   // 같은 이름 예전 파일은 휴지통으로 (다시 만들면 최신본 하나)
     const it = dir.getFilesByName(blob.getName()); while (it.hasNext()) it.next().setTrashed(true);
@@ -5325,6 +5347,7 @@ function monthlyXlsx_(r) {
     const res = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx',
       { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) throw new Error('엑셀 변환 실패 (HTTP ' + res.getResponseCode() + ')');
+    migGuard_();
     const dir = backupSub_(backupSub_(backupRoot_(), '월 보고서'), String(r.year));
     const blob = res.getBlob().setName(name + '.xlsx');
     const it = dir.getFilesByName(blob.getName()); while (it.hasNext()) it.next().setTrashed(true);
@@ -5532,7 +5555,8 @@ function eduStatusCached_(s, peek) {   // peek: 캐시에 있을 때만 (없으�
   return r;
 }
 function eduOp_(req, s) {
-  if (req.op === 'edu.status') return requireLogin_(s) || (req.fresh ? eduStatus_(s) : eduStatusCached_(s));
+  // v21.104 fresh(관리자 [시트 다시 읽기]): 저장해 둔 계산(5분)을 비우고 시트를 바로 다시 읽음 — 시트를 직접 고친 뒤 바로 보이게
+  if (req.op === 'edu.status') { const d = requireLogin_(s); if (d) return d; if (req.fresh && s.role === 'admin') { eduCacheClear_(); DEPT_ALIAS_CACHE = null; } return req.fresh ? eduStatus_(s) : eduStatusCached_(s); }
   if (req.op === 'edu.exclude') { const d = requireLogin_(s); if (d) return d; const r = eduExclude_(req, s); if (r.success) eduCacheClear_(); return r; }
   if (req.op === 'edu.moveOk') { const d = requireLogin_(s); if (d) return d; const r = eduMoveOk_(req, s); if (r.success) eduCacheClear_(); return r; }
   const deny = requireAdmin_(s);
@@ -7334,6 +7358,7 @@ const BACKUP_SLICE_MS = 270000;
 function backupRoot_() {
   const id = PROPS.getProperty('BACKUP_ROOT_ID');
   if (id) { try { return DriveApp.getFolderById(id); } catch (_) {} }
+  if (id && !PROPS.getProperty('BACKUP_ROOT_OLD_ID')) PROPS.setProperty('BACKUP_ROOT_OLD_ID', id);   // v21.104 못 연 옛 백업 폴더 (계정 이전 때 공유받으면 옮김)
   const f = DriveApp.createFolder(BACKUP_ROOT_NAME);
   PROPS.setProperty('BACKUP_ROOT_ID', f.getId());
   return f;
@@ -7427,6 +7452,8 @@ function backupResumeTrigger_(on) {
 }
 // 매월 1일 자동 실행 · 시트 메뉴 ⑧ · 관리자 [지금 백업]
 function monthlyBackup() {
+  if (notOwnerRun_()) return { error: '시트 주인이 아닌 계정의 예약이라 멈췄습니다 — 새 주인 계정에서 월별 백업을 다시 켜세요' };
+  if (migLocked_()) return { error: '데이터 이전 중이라 백업을 건너뜁니다 — 이전이 끝난 뒤 다시 실행하세요' };
   const t0 = Date.now(), at = nowKst_();
   const r = { at: at, excel: '', depts: 0, people: 0, copied: 0, done: false, error: '' };
   try {
@@ -7444,6 +7471,7 @@ function monthlyBackup() {
 }
 // PDF가 많아 6분 안에 못 끝난 경우 이어서 (엑셀은 다시 만들지 않음)
 function monthlyBackupResume() {
+  if (notOwnerRun_() || migLocked_()) return;
   const last = backupLast_();
   const pd = backupPdfs_(Date.now() + BACKUP_SLICE_MS);
   last.copied = (last.copied || 0) + pd.copied; last.updated = (last.updated || 0) + pd.updated; last.done = pd.done;
@@ -7475,4 +7503,303 @@ function backupOp_(req) {
   try { url = backupRoot_().getUrl(); } catch (_) {}
   return { success: true, on: monthlyOn(), last: backupLast_(), folderUrl: url, folderName: BACKUP_ROOT_NAME,
            pending: ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'monthlyBackupResume') };
+}
+
+// ════════════════════════════════════════════════════════════════
+// v21.104 계정 이전 (예: 옛 주인 계정 → 새 주인 계정)
+//  · 구글 드라이브 용량은 "파일 주인" 계정에서 빠짐 → 옛 계정 파일을 새 계정 소유로 복사해야 용량이 옮겨짐
+//  · 순서: 옛 계정에서 시트 소유권 이전 → 데이터 · 백업 폴더를 새 계정과 편집자로 공유
+//          → 새 계정으로 웹 앱 배포 → 시트 메뉴 ⑨ 또는 관리자 [데이터 이전 시작]
+//  · 폴더 구조 그대로 새 계정 드라이브에 복사 (원본은 지우지 않음 — 확인 뒤 옛 계정에서 직접 삭제)
+//  · 시트 · 기록 파일(JSON) 안의 드라이브 링크를 새 파일 주소로 바꿈. 데이터 폴더 밖의 링크 파일(MSDS PDF 등)도 복사
+//  · 4분 30초마다 끊고 1분 뒤 이어서 (예약 1회짜리). 이전 중에는 파일 저장을 잠시 막음 (시트 기록은 그대로)
+// ════════════════════════════════════════════════════════════════
+const MIG_SHEET = '_데이터이전기록';
+const MIG_SLICE_MS = 270000;
+const MIG_SKIP_DIRS = { '_tmp': 1, '교육일지 · 보호구 원본': 1 };   // 임시 조각 · 백업 안의 PDF 사본(다음 월별 백업 때 새로 만들어짐)
+const DRIVE_ID_RE = /[-\w]{25,}/g;
+// 실행 계정: 내 드라이브 최상위 폴더의 주인 (드라이브 권한만 씀 — appsscript.json에 userinfo.email 권한이 없어도 됨)
+function meEmail_() {
+  try { const o = DriveApp.getRootFolder().getOwner(); const e = o && o.getEmail(); if (e) return String(e).toLowerCase(); } catch (_) {}
+  try { return String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (_) { return ''; }
+}
+function ownerOf_(x) { try { const o = x.getOwner(); return o ? String(o.getEmail() || '').toLowerCase() : ''; } catch (_) { return ''; } }
+function ssOwnerEmail_() { try { return ownerOf_(DriveApp.getFileById(SS.getId())); } catch (_) { return ''; } }
+function migState_() { try { return JSON.parse(PROPS.getProperty('MIG_STATE') || '{}'); } catch (_) { return {}; } }
+function migSave_(o) { PROPS.setProperty('MIG_STATE', JSON.stringify(o)); }
+function migLocked_() { return PROPS.getProperty('MIGRATING') === '1'; }
+function migGuard_() { if (migLocked_()) throw new Error('데이터 이전 중이라 파일 저장을 잠시 막았습니다 — 끝나면(보통 30분~1시간) 다시 저장해 주세요'); }
+// 예약 작업이 시트 주인이 아닌 계정(옛 주인)으로 돌면: 그 계정의 예약을 모두 지우고 멈춤 (새 주인 계정에서 다시 켬)
+function notOwnerRun_() {
+  const me = meEmail_(), owner = ssOwnerEmail_();
+  if (!me || !owner || me === owner) return false;
+  try { ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t)); } catch (_) {}
+  return true;
+}
+function migSheet_() {
+  let sh = SS.getSheetByName(MIG_SHEET);
+  if (!sh) {
+    sh = SS.insertSheet(MIG_SHEET);
+    sh.appendRow(['종류', '원본ID', '새ID', '경로', '상태', '시각']);
+    try { sh.setFrozenRows(1); sh.hideSheet(); } catch (_) {}
+  }
+  return sh;
+}
+function migRows_() {
+  const sh = migSheet_(), n = sh.getLastRow();
+  return n < 2 ? [] : sh.getRange(2, 1, n - 1, 6).getValues().map((r, i) => ({ row: i + 2, kind: String(r[0]), src: String(r[1]), dst: String(r[2]), path: String(r[3]), st: String(r[4]) }));
+}
+function migResumeTrigger_(on) {
+  try {
+    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'migrateResume').forEach(t => ScriptApp.deleteTrigger(t));
+    if (on) ScriptApp.newTrigger('migrateResume').timeBased().after(60 * 1000).create();
+  } catch (_) {}
+}
+// 옛 폴더 열기 (공유가 안 돼 있으면 안내)
+function migOpenOld_(id, label) {
+  if (!id) return null;
+  try { return DriveApp.getFolderById(id); }
+  catch (e) { throw new Error(label + ' 폴더를 열 수 없습니다 — 옛 주인 계정에서 「' + label + '」 폴더를 ' + (meEmail_() || '새 주인 계정') + '와 편집자로 공유한 뒤 다시 누르세요'); }
+}
+function migStatus_() {
+  const st = migState_(), me = meEmail_(), owner = ssOwnerEmail_();
+  let dataOwner = '', backupOwner = '';
+  try { dataOwner = ownerOf_(rootFolder_()); } catch (_) {}
+  try { const b = PROPS.getProperty('BACKUP_ROOT_ID'); if (b) backupOwner = ownerOf_(DriveApp.getFolderById(b)); } catch (_) {}
+  let pending = false;
+  try { pending = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'migrateResume'); } catch (_) {}
+  const need = !!(me && dataOwner && dataOwner !== me);
+  return { success: true, runAs: me, sheetOwner: owner, dataOwner: dataOwner, backupOwner: backupOwner,
+           runAsOk: !me || !owner || me === owner, need: need, locked: migLocked_(), pending: pending, state: st };
+}
+function migStart_() {
+  const me = meEmail_(), owner = ssOwnerEmail_();
+  if (me && owner && me !== owner) return { success: false, error: '웹 앱이 ' + me + ' 계정으로 실행 중입니다 — 시트 주인(' + owner + ') 계정으로 웹 앱을 배포한 뒤 다시 누르세요' };
+  const st = migState_();
+  if (migLocked_() && st.phase && st.phase !== 'done') { migrateResume(); return migStatus_(); }
+  const oldData = migOpenOld_(PROPS.getProperty('DATA_ROOT_ID'), '부민보건관리_데이터 (비공개)');
+  const oldBackupId = PROPS.getProperty('BACKUP_ROOT_OLD_ID') || PROPS.getProperty('BACKUP_ROOT_ID');
+  let oldBackup = null;
+  try { oldBackup = oldBackupId ? DriveApp.getFolderById(oldBackupId) : null; } catch (_) { oldBackup = null; }
+  const roots = [];
+  if (ownerOf_(oldData) !== me) roots.push({ key: 'DATA_ROOT_ID', src: oldData });
+  if (oldBackup && ownerOf_(oldBackup) !== me) roots.push({ key: 'BACKUP_ROOT_ID', src: oldBackup });
+  if (!roots.length) return { success: false, error: '이미 모든 데이터 폴더의 주인이 ' + me + ' 입니다 — 옮길 것이 없습니다' };
+  const sh = migSheet_();
+  const have = {}; migRows_().forEach(r => { if (r.kind === 'D') have[r.src] = r; });
+  const out = { phase: 'copy', startedAt: nowKst_(), from: ownerOf_(oldData), to: me, roots: [], copied: 0, folders: 0, external: 0, relinkedCells: 0, relinkedFiles: 0, errors: [] };
+  roots.forEach(x => {
+    let dst;
+    if (have[x.src.getId()]) dst = DriveApp.getFolderById(have[x.src.getId()].dst);
+    else { dst = DriveApp.createFolder(x.src.getName()); sh.appendRow(['D', x.src.getId(), dst.getId(), x.src.getName(), '대기', nowKst_()]); }
+    out.roots.push({ key: x.key, src: x.src.getId(), dst: dst.getId(), name: x.src.getName() });
+  });
+  migSave_(out);
+  PROPS.setProperty('MIGRATING', '1');
+  migrateResume();
+  return migStatus_();
+}
+// 4분 30초씩 나눠 실행 (예약 1회짜리 · 시트 메뉴 ⑨ 다시 눌러도 이어서)
+function migrateResume() {
+  const st = migState_();
+  if (!st.phase || st.phase === 'done') { migResumeTrigger_(false); return st; }
+  const deadline = Date.now() + MIG_SLICE_MS;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) { migResumeTrigger_(true); return st; }
+  try {
+    if (st.phase === 'copy' && migCopy_(st, deadline)) st.phase = 'external';
+    if (st.phase === 'external' && Date.now() < deadline && migExternal_(st, deadline)) st.phase = 'relink';
+    if (st.phase === 'relink' && Date.now() < deadline && migRelink_(st, deadline)) migFinish_(st);
+  } catch (e) {
+    st.errors = (st.errors || []).concat(String(e.message || e)).slice(-20);
+  } finally {
+    migSave_(st);
+    lock.releaseLock();
+  }
+  migResumeTrigger_(st.phase !== 'done');
+  return st;
+}
+function migCopy_(st, deadline) {
+  const sh = migSheet_();
+  const rows = migRows_();
+  const fileDone = {}, dirRow = {};
+  rows.forEach(r => { if (r.kind === 'F') fileDone[r.src] = 1; if (r.kind === 'D') dirRow[r.src] = r; });
+  const buf = [];
+  const flush = () => { if (buf.length) { sh.getRange(sh.getLastRow() + 1, 1, buf.length, 6).setValues(buf.splice(0)); } };
+  try {
+    for (let i = 0; i < rows.length; i++) {   // 새로 찾은 하위 폴더도 이어서 (rows 뒤에 붙음)
+      const d = rows[i];
+      if (d.kind !== 'D' || d.st === '완료') continue;
+      if (Date.now() > deadline) return false;
+      const src = DriveApp.getFolderById(d.src), dst = DriveApp.getFolderById(d.dst);
+      const si = src.getFolders();
+      while (si.hasNext()) {
+        const sub = si.next();
+        if (MIG_SKIP_DIRS[sub.getName()] || dirRow[sub.getId()]) continue;
+        const ex = dst.getFoldersByName(sub.getName());
+        const nd = ex.hasNext() ? ex.next() : dst.createFolder(sub.getName());
+        const r = { kind: 'D', src: sub.getId(), dst: nd.getId(), path: d.path + '/' + sub.getName(), st: '대기' };
+        dirRow[sub.getId()] = r; rows.push(r);
+        buf.push(['D', r.src, r.dst, r.path, '대기', nowKst_()]);
+        st.folders = (st.folders || 0) + 1;
+      }
+      let cut = false;
+      const list = [], fi = src.getFiles();
+      while (fi.hasNext()) list.push(fi.next());
+      const me = meEmail_();
+      for (const f of list) {
+        if (fileDone[f.getId()]) continue;
+        if (Date.now() > deadline) { cut = true; break; }
+        if (/\.옛본$/.test(f.getName())) { fileDone[f.getId()] = 1; buf.push(['F', f.getId(), '', d.path + '/' + f.getName(), '건너뜀', nowKst_()]); continue; }
+        try {
+          if (me && ownerOf_(f) === me) {   // 이미 새 주인 것(이전 전에 새 계정으로 저장된 파일): 복사 대신 옮김 (용량 두 배 방지 · 주소 그대로)
+            f.moveTo(dst);
+            fileDone[f.getId()] = 1;
+            buf.push(['F', f.getId(), f.getId(), d.path + '/' + f.getName(), '옮김', nowKst_()]);
+            st.copied = (st.copied || 0) + 1;
+            if (buf.length >= 40) flush();
+            continue;
+          }
+          const nf = f.makeCopy(f.getName(), dst);
+          try { nf.setDescription(f.getDescription() || ''); } catch (_) {}
+          try { if (String(f.getSharingAccess()) === String(DriveApp.Access.ANYONE_WITH_LINK)) nf.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (_) {}
+          fileDone[f.getId()] = 1;
+          buf.push(['F', f.getId(), nf.getId(), d.path + '/' + f.getName(), '복사', nowKst_()]);
+          st.copied = (st.copied || 0) + 1;
+        } catch (e) {
+          st.errors = (st.errors || []).concat(d.path + '/' + f.getName() + ': ' + (e.message || e)).slice(-20);
+          fileDone[f.getId()] = 1;
+          buf.push(['F', f.getId(), '', d.path + '/' + f.getName(), '실패', nowKst_()]);
+        }
+        if (buf.length >= 40) flush();
+      }
+      if (cut) return false;
+      flush();
+      if (d.row) sh.getRange(d.row, 5).setValue('완료');
+      else { const all = migRows_(); const me = all.find(x => x.kind === 'D' && x.src === d.src); if (me) sh.getRange(me.row, 5).setValue('완료'); }
+      d.st = '완료';
+    }
+    return true;
+  } finally { flush(); }
+}
+// 시트 칸 · 기록 파일에 적힌 드라이브 파일 중 데이터 폴더 밖에 있고 새 주인 것이 아닌 것 (예: MSDS PDF 링크) → 새 데이터 폴더의 「이전_외부파일」로 복사
+function migIdsInText_(text, set) { const s = String(text || ''); if (s.indexOf('google.com') < 0) return; (s.match(/(?:\/d\/|[?&]id=)[-\w]{25,}/g) || []).forEach(m => { set[m.replace(/^(?:\/d\/|[?&]id=)/, '')] = 1; }); }
+function migExternal_(st, deadline) {
+  const map = {}; migRows_().forEach(r => { if (r.kind === 'F') map[r.src] = r.dst || '-'; });
+  const ids = {};
+  SS.getSheets().forEach(sh => {
+    if (sh.getName() === MIG_SHEET || sh.getLastRow() < 1) return;
+    const rg = sh.getDataRange();
+    rg.getValues().forEach(r => r.forEach(v => migIdsInText_(v, ids)));
+    try { rg.getFormulas().forEach(r => r.forEach(v => migIdsInText_(v, ids))); } catch (_) {}
+  });
+  migRows_().forEach(r => {
+    if (r.kind !== 'F' || !r.dst || !/\.json$/i.test(r.path)) return;
+    try { migIdsInText_(DriveApp.getFileById(r.dst).getBlob().getDataAsString('UTF-8'), ids); } catch (_) {}
+  });
+  const me = meEmail_(), sh = migSheet_();
+  const dataRoot = st.roots.find(x => x.key === 'DATA_ROOT_ID');
+  if (!dataRoot) return true;
+  let dir = null;
+  for (const id of Object.keys(ids)) {
+    if (map[id]) continue;
+    if (Date.now() > deadline) return false;
+    let f;
+    try { f = DriveApp.getFileById(id); } catch (_) { map[id] = '-'; continue; }   // 폴더 · 지워진 파일 · 권한 없음
+    if (ownerOf_(f) === me) { map[id] = id; continue; }
+    try {
+      dir = dir || backupSub_(DriveApp.getFolderById(dataRoot.dst), '이전_외부파일');
+      const nf = f.makeCopy(f.getName(), dir);
+      try { nf.setDescription(f.getDescription() || ''); } catch (_) {}
+      try { nf.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (_) {}
+      sh.appendRow(['F', id, nf.getId(), '이전_외부파일/' + f.getName(), '외부', nowKst_()]);
+      map[id] = nf.getId();
+      st.external = (st.external || 0) + 1;
+    } catch (e) { st.errors = (st.errors || []).concat('외부 파일 ' + id + ': ' + (e.message || e)).slice(-20); map[id] = '-'; }
+  }
+  return true;
+}
+function migMap_() { const m = {}; migRows_().forEach(r => { if (r.dst && r.src !== r.dst) m[r.src] = r.dst; }); return m; }
+function migSwap_(text, map) { return String(text).replace(DRIVE_ID_RE, x => map[x] || x); }
+// 시트 칸 · 새 폴더의 기록 파일(JSON) 안 옛 파일 ID → 새 ID
+function migRelink_(st, deadline) {
+  const map = migMap_();
+  if (!st.cellsDone) {
+    SS.getSheets().forEach(sh => {
+      if (sh.getName() === MIG_SHEET || sh.getLastRow() < 1) return;
+      const rg = sh.getDataRange(), vals = rg.getValues();
+      let fs = null; try { fs = rg.getFormulas(); } catch (_) {}
+      vals.forEach((r, i) => r.forEach((v, j) => {
+        const fm = fs && fs[i] && fs[i][j];
+        if (fm) { const n = migSwap_(fm, map); if (n !== fm) { sh.getRange(i + 1, j + 1).setFormula(n); st.relinkedCells++; } return; }
+        if (typeof v !== 'string' || v.indexOf('google.com') < 0) return;
+        const n = migSwap_(v, map);
+        if (n !== v) { sh.getRange(i + 1, j + 1).setValue(n); st.relinkedCells++; }
+      }));
+    });
+    st.cellsDone = 1;
+  }
+  const msh = migSheet_();
+  for (const r of migRows_()) {
+    if (r.kind !== 'F' || !r.dst || r.st === '링크확인' || !/\.json$/i.test(r.path)) continue;
+    if (Date.now() > deadline) return false;
+    msh.getRange(r.row, 5).setValue('링크확인');
+    try {
+      const f = DriveApp.getFileById(r.dst), text = f.getBlob().getDataAsString('UTF-8');
+      if (text.indexOf('google.com') < 0 && !Object.keys(map).some(k => text.indexOf(k) >= 0)) continue;
+      const n = migSwap_(text, map);
+      if (n !== text) {
+        try { f.setContent(n); }
+        catch (e) {   // 10MB 넘는 파일: 같은 폴더에 새로 만들고 예전 것은 휴지통 (내 파일)
+          const par = f.getParents().next(), nf = par.createFile(Utilities.newBlob(n, 'application/json', f.getName()));
+          try { nf.setDescription(f.getDescription() || ''); } catch (_) {}
+          f.setTrashed(true);
+        }
+        st.relinkedFiles++;
+      }
+    } catch (e) { st.errors = (st.errors || []).concat(r.path + ': ' + (e.message || e)).slice(-20); }
+  }
+  return true;
+}
+function migFinish_(st) {
+  st.roots.forEach(x => {
+    PROPS.setProperty(x.key === 'DATA_ROOT_ID' ? 'OLD_DATA_ROOT_ID' : 'OLD_BACKUP_ROOT_ID', x.src);
+    PROPS.setProperty(x.key, x.dst);
+    // 옛 폴더 이름에 표시 (새 폴더와 이름이 같아 헷갈리지 않게) — 권한이 없으면 건너뜀
+    try { const f = DriveApp.getFolderById(x.src); if (f.getName().indexOf('이전 완료') < 0) f.setName('(이전 완료 · 삭제 가능) ' + f.getName()); } catch (_) {}
+  });
+  PROPS.deleteProperty('BACKUP_ROOT_OLD_ID');
+  PROPS.deleteProperty('MIGRATING');
+  eduCacheClear_();
+  st.phase = 'done'; st.doneAt = nowKst_();
+  // 새 주인 계정으로 예약 다시 켜기 (매일 확인 · 월별 백업은 쓰던 것만)
+  try {
+    const ts = ScriptApp.getProjectTriggers();
+    if (!ts.some(t => t.getHandlerFunction() === 'dailyCheck')) ScriptApp.newTrigger('dailyCheck').timeBased().everyDays(1).atHour(7).inTimezone(TZ).create();
+    ensurePmCheck_();
+    if (backupLast_().at && !ts.some(t => t.getHandlerFunction() === 'monthlyBackup')) ScriptApp.newTrigger('monthlyBackup').timeBased().onMonthDay(1).atHour(5).inTimezone(TZ).create();
+    st.triggers = 1;
+  } catch (_) {}
+  try {
+    const to = sysCfg_().adminEmail;
+    if (to) MailApp.sendEmail({ to: to, subject: '[보건관리] 데이터 이전 완료 ' + st.doneAt.slice(0, 10),
+      htmlBody: '<p>' + (st.from || '옛 계정') + ' → ' + st.to + ' 데이터 이전을 마쳤습니다.</p><ul><li>복사한 파일 ' + st.copied + '개 · 폴더 ' + st.folders + '개</li>' +
+        '<li>데이터 폴더 밖 링크 파일 ' + st.external + '개</li><li>링크를 바꾼 시트 칸 ' + st.relinkedCells + '개 · 기록 파일 ' + st.relinkedFiles + '개</li>' +
+        (st.errors && st.errors.length ? '<li>문제 ' + st.errors.length + '건 — 관리자 화면 [데이터 이전]에서 확인</li>' : '') + '</ul>' +
+        '<p>옛 계정 드라이브의 「(이전 완료 · 삭제 가능)」 폴더는 며칠 사용해 보고 이상이 없으면 옛 계정에서 삭제한 뒤 휴지통을 비우세요.</p>' });
+  } catch (_) {}
+}
+// 시트 메뉴 ⑨
+function migrateData() {
+  const ui = SpreadsheetApp.getUi();
+  const r = migStart_();
+  if (!r.success) { ui.alert('데이터 이전', r.error, ui.ButtonSet.OK); return; }
+  const s = r.state || {};
+  ui.alert('데이터 이전', s.phase === 'done' ? '이전을 마쳤습니다. 복사 ' + s.copied + '개 · 링크 바꿈 ' + (s.relinkedCells + s.relinkedFiles) + '곳'
+    : '이전을 시작했습니다 (지금까지 ' + (s.copied || 0) + '개 복사). 1분 뒤부터 자동으로 이어서 하고, 끝나면 메일을 보냅니다.\n그동안 파일 저장(교육일지 PDF 등)은 잠시 막힙니다.', ui.ButtonSet.OK);
+}
+function migOp_(req) {
+  if (req.op === 'mig.start') return migStart_();
+  if (req.op === 'mig.resume') { migrateResume(); return migStatus_(); }
+  return migStatus_();
 }
