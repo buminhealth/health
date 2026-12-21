@@ -4663,7 +4663,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         var nc = es.people.filter(function(p){ return p.newChemPending; });
         var over = miss.filter(function(p){ return p.overdue; }).length;
         if(miss.length) rows.push(row(over ? '기한 초과' : '교육 필요', over ? 'bad' : 'warn', '교육 미이수 · 진행중 ' + miss.length + '명', esc(miss.slice(0, 4).map(function(p){ return p.name; }).join(', ')) + (miss.length > 4 ? ' 외' : '') + ' · 취급 안 하면 부서현황에서 제외', '확인', 'deptview'));
-        if(nc.length) rows.push(row('새 물질', 'warn', '새 물질 교육 ' + nc.length + '명', esc((nc[0].newChem.find(function(n){ return !n.done; }) || {}).chem || '') + ' · 기한 ' + esc((nc[0].newChem.find(function(n){ return !n.done; }) || {}).due || ''), '작성', eduTab()));
+        if(nc.length) rows.push(row('새 물질', 'warn', '새 물질 교육 ' + nc.length + '명', esc((nc[0].newChem.find(function(n){ return !n.done && !n.planned; }) || {}).chem || '') + ' · 기한 ' + esc((nc[0].newChem.find(function(n){ return !n.done && !n.planned; }) || {}).due || ''), '작성', eduTab()));
       }
     }catch(_){}
     if(my !== todoSeq) return;
@@ -5167,13 +5167,16 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     if(p.moved && p.status !== '이수' && p.status !== '제외') t += '<div style="font-size:12px;color:#A3302A">부서 이동: ' + esc(p.moved) + '에서 받은 교육에 이 부서 물질이 없음 → 1회 교육 필요</div>';
     if(p.moveCheck) t += '<div class="mv-need">이동 확인 필요 · ' + esc(p.moveCheck.from) + ' → ' + esc(p.moveCheck.to) + ' (' + esc(p.moveCheck.date) + ')</div>';
     if(p.moveOk) t += '<div style="font-size:12px;color:#3B7322">부서이동 확인: ' + esc(p.moveOk.how) + (p.moveOk.by ? ' · ' + esc(p.moveOk.by) + ' ' + esc(String(p.moveOk.at || '').slice(0, 10)) : '') + '</div>';
-    if(p.onLeave) t += '<div style="font-size:12px;color:#5A5650">휴직 중 (교육은 1회만 · 복직 후 따로 필요 없음)</div>';
+    if(p.onLeave) t += p.status === '이수' ? '<div style="font-size:12px;color:#5A5650">휴직 중 (교육은 1회만 · 복직 후 따로 필요 없음)</div>'
+      : '<div style="font-size:12px;color:#6E4A00">휴직 중 · 복직 후 교육 (휴직 동안 기한 초과로 세지 않음)</div>';
+    if(p.backDate) t += '<div style="font-size:12px;color:#2B4C7E">복직 ' + esc(p.backDate) + ' → 교육 기한 ' + esc(p.deadline || '') + '</div>';
     if(p.rule) t += '<div style="font-size:12px;color:#5A5650">대상 규칙 ' + p.rule + ' 적용</div>';
     if(p.status === '제외' && p.kept) t += '<div style="font-size:12px;color:#5A5650">이전 교육 기록 ' + p.kept.n + '건 보존 (최근 ' + esc(p.kept.last) + ') · 지금 부서 기준 해당 없음</div>';
     if((p.manualRows || []).length) t += '<div style="font-size:12px;color:#6E4A00">수기 기록 ' + p.manualRows.length + '건' + (p.manualRows.some(function(r){ return r.bulk; }) ? ' (일괄 포함)' : '') + '</div>';
     if(p.included) t += '<div style="font-size:12px;color:#345C12">개별 포함: ' + esc(p.included.reason) + ' · ' + esc(p.included.by) + ' ' + esc(p.included.date) + '</div>';
     (p.newChem || []).forEach(function(n){
-      t += '<div style="font-size:12px;color:' + (n.done ? '#3B7322' : (n.overdue ? '#A3302A' : '#6E4A00')) + '">새 물질 ' + esc(n.chem) + ': ' + (n.done ? '교육 완료' : '기한 ' + esc(n.due) + (n.overdue ? ' 초과' : '')) + '</div>';
+      if(n.planned && !n.done){ t += '<div style="font-size:12px;color:#8A867E">새 물질 ' + esc(n.chem) + ': ' + esc(n.planned) + '부터 부서 전체 사용 예정 (미리 교육해도 됨)</div>'; return; }
+      t += '<div style="font-size:12px;color:' + (n.done ? '#3B7322' : (n.overdue ? '#A3302A' : '#6E4A00')) + '">새 물질 ' + esc(n.chem) + (n.pick ? ' (지금 사용)' : n.all ? ' (부서 전체 사용 ' + esc(n.due) + '~)' : '') + ': ' + (n.done ? '교육 완료' : '기한 ' + esc(n.due) + (n.overdue ? ' 초과' : '')) + '</div>';
     });
     return t;
   }
@@ -5477,6 +5480,33 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       await board(); try{ if(window.bmEduChanged) bmEduChanged(); }catch(_){}
     };
   }
+  // v21.101 사번 불일치 일지: 일지의 이름 · 부서 · 입사일은 B 직원인데 사번은 A 직원 → [사번 고치기]
+  function bmNoMisHtml(L){
+    L = L || [];
+    if(!L.length) return '';
+    var c = 'padding:6px 8px;border-bottom:1px solid #F1E3C2;font-size:13px;vertical-align:top';
+    return '<div id="eb-nomis" style="border:1px solid #E9C98B;background:#FFF8E8;border-radius:8px;padding:12px 14px;margin-bottom:12px">' +
+      '<div style="font-weight:800;color:#6E4A00;margin-bottom:4px">교육일지 사번이 다른 직원 것으로 적힌 기록 ' + L.length + '건</div>' +
+      '<div style="font-size:13px;color:#5A5650;margin-bottom:8px">일지의 이름 · 부서 · 입사일로 보면 오른쪽 직원의 일지입니다. 교육 현황은 오른쪽 직원 기준으로 계산합니다. [사번 고치기]를 누르면 교육이력대장의 사번만 바꿉니다.</div>' +
+      '<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%"><tr>' + ['교육일', '일지 부서 · 이름', '적힌 사번 (그 사번 직원)', '맞는 직원', ''].map(function(h){ return '<th style="text-align:left;' + c + ';color:#6E4A00">' + h + '</th>'; }).join('') + '</tr>' +
+      L.map(function(m, i){
+        return '<tr><td style="' + c + '">' + esc(m.ds) + '</td><td style="' + c + '">' + esc(m.dept) + ' · ' + bmNameHtml(m.name) + (m.join ? '<div style="color:#5A5650">일지 입사일 ' + esc(m.join) + '</div>' : '') + '</td>' +
+          '<td style="' + c + '">' + esc(m.recNo) + (m.otherName ? '<div style="color:#5A5650">' + bmNameHtml(m.otherName) + ' · ' + esc(m.otherDept) + (m.otherStatus && m.otherStatus !== '재직' ? ' · ' + esc(m.otherStatus) : '') + '</div>' : '') + '</td>' +
+          '<td style="' + c + '"><b>' + bmNameHtml(m.toName) + '</b> · ' + esc(m.toDept) + '<div style="color:#5A5650">입사 ' + esc(m.toJoin || '-') + ' · ' + esc(m.toNo) + '</div></td>' +
+          '<td style="' + c + '"><button type="button" class="apv-btn" data-nomis="' + i + '">사번 고치기</button></td></tr>';
+      }).join('') + '</table></div></div>';
+  }
+  document.addEventListener('click', async function(ev){
+    var b = ev.target && ev.target.closest && ev.target.closest('[data-nomis]');
+    if(!b || !edu || !edu.noMismatch) return;
+    var m = edu.noMismatch[+b.getAttribute('data-nomis')];
+    if(!m) return;
+    if(!confirm(m.ds + ' ' + m.dept + ' 교육일지 (' + bmBaseName(m.name) + ')\n사번 ' + m.recNo + ' → ' + m.toNo + ' (' + bmBaseName(m.toName) + ' · ' + m.toDept + ')\n\n교육이력대장의 사번을 고칩니다.')) return;
+    b.disabled = true;
+    var x = await BMAUTH.post('edu.fixNo', { row: m.row, from: m.recNo, to: m.toNo });
+    say(x.success ? '사번을 고쳤습니다' : (x.error || '실패'), x.success ? 'ok' : 'err');
+    if(x.success) board(); else b.disabled = false;
+  });
   // 관리자 > 교육 현황 맨 위
   async function board(){
     var host = document.getElementById('edu-board');
@@ -5501,7 +5531,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     host.innerHTML = (edu.old ? '<div style="border:1px solid #F1C4BE;background:#FBE5E2;color:#A3302A;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-size:13px;line-height:1.6">' +
         '<b>서버(Code.gs)가 이전 버전' + (r.serverVersion ? '(' + esc(r.serverVersion) + ')' : '') + '입니다 — ' + EDU_SERVER_MIN + ' 이상 배포 필요.</b><br>' +
         '수기 기록 삭제 · 근무지 지정 · 제외 판정(예전 기록 보존 · 지금 부서 기준) · 일괄 이수 입사일 맞춤은 배포 후 동작합니다. 그 전에는 현황 숫자도 이전 기준으로 계산됩니다.</div>' : '') +
-      '<div id="eb-manual"></div>' +
+      '<div id="eb-manual"></div>' + bmNoMisHtml(r.noMismatch) +
       '<div class="eb-kpis">' +
         kpiB('', '교육 대상', T.total, '재직 · 휴직 · 제외 ' + T.excluded + '명') + kpiB('이수', '이수', T.done, T.total ? Math.round(T.done / T.total * 100) + '%' : '', '#345C12') +
         kpiB('진행중', '특별교육 진행중', T.progress, '16시간 미달', '#2B4C7E') + kpiB('미이수', '미이수', T.missing, '기한 초과 ' + T.overdue + '명', T.missing ? '#A3302A' : '') +
@@ -5539,12 +5569,85 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       var x = await BMAUTH.post('edu.askMail', { depts: pend });
       say(x.success ? x.sent + '개 부서에 보냈습니다' + (x.noMail.length ? ' · 이메일 없음: ' + x.noMail.join(', ') : '') : (x.error || '실패'), x.success ? 'ok' : 'err');
     };
-    document.getElementById('eb-nc').onclick = async function(){
+    document.getElementById('eb-nc').onclick = function(){ var h = document.getElementById('eb-manual'); if(h.getAttribute('data-mode') === 'nc'){ h.innerHTML = ''; h.removeAttribute('data-mode'); return; } h.setAttribute('data-mode', 'nc'); ncUI(); };
+    if(false) (async function(){
       var chem = (prompt('새로 들인 물질(제품) 이름') || '').trim(); if(!chem) return;
       var deps = (prompt('사용 부서 (쉼표로 구분, 병동 전체는 "병동")') || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean); if(!deps.length) return;
       var x = await BMAUTH.post('edu.newChem', { chem: chem, depts: deps });
       say(x.success ? deps.join(', ') + '에 새 물질 교육 대상을 만들었습니다 (' + (r.rules.newChemDays ? '기한 ' + r.rules.newChemDays + '일' : '취급 전 교육') + ')' : (x.error || '실패'), x.success ? 'ok' : 'err');
       board();
+    })();
+  }
+  /* v21.102 새 물질 교육 대상: 지금 쓰는 직원만 먼저 · 부서 전체 사용 시작일 (14일 전부터 나머지도 대상 · 기한 = 시작일)
+     · 시작일을 비우고 직원을 고르면 그 직원만 계속 대상 · 아무도 안 고르면 예전처럼 부서 전체 */
+  function ncUI(edit){
+    var host = document.getElementById('eb-manual');
+    if(!host || !edu) return;
+    var IN = 'height:34px;padding:0 8px;border:1px solid #C6C3BB;border-radius:6px;font:inherit;font-size:13px;box-sizing:border-box;background:#fff';
+    var c = 'padding:7px 8px;border-bottom:1px solid #ECEBE7;font-size:13px;vertical-align:top';
+    var L = edu.newChems || [];
+    var nameOf = function(no){ var p = (edu.people || []).find(function(x){ return String(x.no) === String(no) || x.name === no; }); return p ? bmBaseName(p.name) : no; };
+    var cnt = function(n){ var now = 0, done = 0, later = 0; (edu.people || []).forEach(function(p){ (p.newChem || []).forEach(function(x){ if(x.row !== n.row) return; if(x.planned){ if(!x.done) later++; return; } now++; if(x.done) done++; }); }); return { now: now, done: done, later: later }; };
+    var depts = (edu.depts || []).map(function(d){ return d.dept; });
+    var cur = edit || { dept: '', chem: '', who: [], allFrom: '' };
+    host.innerHTML = '<div style="border:1px solid #DDDBD5;border-radius:10px;padding:14px;margin:0 0 12px;background:#FAFAF8" id="nc-box">' +
+      '<b style="font-size:15px">새 물질 교육 대상</b>' +
+      '<div style="font-size:13px;color:#5A5650;margin:4px 0 10px;line-height:1.6">처음엔 일부 직원만 쓰고 나중에 부서 전체가 쓰는 물질은 <b>지금 쓰는 직원</b>을 고르고 <b>부서 전체 사용 시작일</b>을 적으세요. ' +
+        '나머지 직원은 시작일 ' + 14 + '일 전부터 교육 대상이 되고(기한 = 시작일), 그 전에는 \'사용 예정\'으로만 보입니다. 시작일 2주 전 부서장 · 보건관리자에게 메일 한 번.</div>' +
+      (L.length ? '<div style="overflow-x:auto;margin-bottom:12px"><table style="border-collapse:collapse;width:100%;background:#fff"><tr>' + ['등록일', '물질', '부서', '대상', '교육', ''].map(function(h){ return '<th style="text-align:left;' + c + ';background:#F7F6F3">' + h + '</th>'; }).join('') + '</tr>' +
+        L.map(function(n, i){
+          var k = cnt(n);
+          var tg = n.who.length ? '지금 ' + n.who.length + '명: ' + n.who.map(function(w){ return esc(nameOf(w)); }).join(', ') + (n.allFrom ? '<div style="color:#2B4C7E">' + esc(n.allFrom) + '부터 부서 전체' + (k.later ? ' · 예정 ' + k.later + '명' : '') + '</div>' : '<div style="color:#5A5650">고른 직원만</div>') : '부서 전체';
+          return '<tr><td style="' + c + '">' + esc(n.date) + '</td><td style="' + c + '"><b>' + esc(n.chem) + '</b></td><td style="' + c + '">' + esc(n.dept) + '</td><td style="' + c + '">' + tg + '</td>' +
+            '<td style="' + c + '">' + k.done + ' / ' + k.now + '명 완료</td><td style="' + c + '"><button type="button" class="eb-btn" data-ncedit="' + i + '">대상 고치기</button></td></tr>';
+        }).join('') + '</table></div>' : '') +
+      '<div style="border-top:1px solid #DDDBD5;padding-top:10px"><b style="font-size:14px">' + (edit ? '대상 고치기 · ' + esc(cur.chem) + ' (' + esc(cur.dept) + ')' : '새 물질 등록') + '</b>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">' +
+        (edit ? '' : '<input id="nc-chem" placeholder="물질(제품) 이름" style="' + IN + ';width:200px">' +
+          '<select id="nc-dept" style="' + IN + '"><option value="">사용 부서</option>' + depts.concat(['병동']).map(function(d){ return '<option>' + esc(d) + '</option>'; }).join('') + '</select>') +
+        '<label style="font-size:13px"><input type="radio" name="nc-scope" value="all"' + (cur.who.length ? '' : ' checked') + '> 부서 전체가 지금 사용</label>' +
+        '<label style="font-size:13px"><input type="radio" name="nc-scope" value="pick"' + (cur.who.length ? ' checked' : '') + '> 일부 직원만 먼저</label></div>' +
+      '<div id="nc-pick"' + (cur.who.length ? '' : ' hidden') + '>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><input id="nc-q" type="search" placeholder="이름 · 사번 찾기" style="' + IN + ';width:180px">' +
+        '<label style="font-size:13px">부서 전체 사용 시작일 <input id="nc-all" type="date" value="' + esc(cur.allFrom || '') + '" style="' + IN + '"></label><span style="font-size:12px;color:#5A5650">비우면 고른 직원만 계속</span></div>' +
+        '<div id="nc-list" style="max-height:240px;overflow:auto;border:1px solid #ECEBE7;border-radius:6px;background:#fff;padding:6px"></div></div>' +
+      '<div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="eb-btn" id="nc-save" style="background:#4C8A1D;color:#fff;border-color:#4C8A1D">' + (edit ? '저장' : '등록') + '</button>' +
+        (edit ? '<button type="button" class="eb-btn" id="nc-cancel">새 물질 등록으로</button>' : '') + '<button type="button" class="eb-btn" id="nc-close">닫기</button></div></div></div>';
+    var picked = {}; cur.who.forEach(function(w){ picked[w] = 1; });
+    var deptOf = function(){ return edit ? cur.dept : (document.getElementById('nc-dept') || {}).value || ''; };
+    var inDept = function(p, d){ return d === '병동' ? /병동/.test(p.dept) : p.dept === d; };
+    function list(){
+      var d = deptOf(), q = ((document.getElementById('nc-q') || {}).value || '').trim();
+      var P = (edu.people || []).filter(function(p){ return d && inDept(p, d) && p.status !== '제외' && (!q || String(p.name).indexOf(q) >= 0 || String(p.no || '').indexOf(q) >= 0); });
+      var box = document.getElementById('nc-list');
+      box.innerHTML = !d ? '<div style="color:#5A5650;font-size:13px;padding:6px">사용 부서를 먼저 고르세요</div>' : P.map(function(p){
+        var k = p.no || p.name;
+        return '<label style="display:flex;gap:8px;align-items:center;padding:4px 6px;font-size:13px"><input type="checkbox" data-ncw="' + esc(k) + '"' + (picked[k] ? ' checked' : '') + '> <b>' + bmNameHtml(p.name) + '</b> <span style="color:#5A5650">' + esc(p.dept) + (p.job ? ' · ' + esc(p.job) : '') + ' · 입사 ' + esc(p.joinDate || '-') + '</span></label>';
+      }).join('') || '<div style="color:#5A5650;font-size:13px;padding:6px">직원이 없습니다</div>';
+      box.querySelectorAll('[data-ncw]').forEach(function(x){ x.onchange = function(){ var k = x.getAttribute('data-ncw'); if(x.checked) picked[k] = 1; else delete picked[k]; }; });
+    }
+    host.querySelectorAll('input[name="nc-scope"]').forEach(function(r){ r.onchange = function(){ document.getElementById('nc-pick').hidden = r.value !== 'pick' || !r.checked; list(); }; });
+    var dsel = document.getElementById('nc-dept'); if(dsel) dsel.onchange = list;
+    document.getElementById('nc-q').oninput = list;
+    list();
+    host.querySelectorAll('[data-ncedit]').forEach(function(b){ b.onclick = function(){ var n = L[+b.getAttribute('data-ncedit')]; ncUI({ row: n.row, chem: n.chem, dept: n.dept, who: n.who.slice(), allFrom: n.allFrom }); }; });
+    document.getElementById('nc-close').onclick = function(){ host.innerHTML = ''; host.removeAttribute('data-mode'); };
+    var cc = document.getElementById('nc-cancel'); if(cc) cc.onclick = function(){ ncUI(); };
+    document.getElementById('nc-save').onclick = async function(){
+      var pick = (host.querySelector('input[name="nc-scope"]:checked') || {}).value === 'pick';
+      var who = pick ? Object.keys(picked) : [], all = pick ? document.getElementById('nc-all').value : '';
+      if(pick && !who.length){ say('지금 쓰는 직원을 1명 이상 고르세요', 'err'); return; }
+      var x;
+      if(edit) x = await BMAUTH.post('edu.newChemTarget', { row: cur.row, chem: cur.chem, dept: cur.dept, who: who, allFrom: all });
+      else {
+        var chem = document.getElementById('nc-chem').value.trim(), dept = deptOf();
+        if(!chem || !dept){ say('물질 이름과 사용 부서를 넣으세요', 'err'); return; }
+        x = await BMAUTH.post('edu.newChem', { chem: chem, depts: [dept], who: who, allFrom: all });
+      }
+      if(!x.success){ say(x.error || '실패', 'err'); return; }
+      say((edit ? '대상을 고쳤습니다' : '새 물질 교육 대상을 만들었습니다') + (who.length ? ' · 지금 ' + who.length + '명' + (all ? ' · ' + all + '부터 부서 전체' : '') : ' · 부서 전체'), 'ok');
+      await board();
+      var h = document.getElementById('eb-manual'); if(h){ h.setAttribute('data-mode', 'nc'); ncUI(); }
     };
   }
   /* v21.11 교육 현황 한 화면 정리
@@ -5592,7 +5695,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       d.innerHTML = '<summary class="eb-btn">작업</summary><div class="eb-menu" role="menu">' +
         '<button type="button" id="eb-manual-btn" role="menuitem">수기(종이) 일지 이수 등록</button>' +
         '<button type="button" id="eb-bulk-btn" role="menuitem">전 부서 일괄 수기 이수</button>' +
-        '<button type="button" id="eb-nc" role="menuitem">새 물질 교육 등록</button>' +
+        '<button type="button" id="eb-nc" role="menuitem">새 물질 교육 등록 · 대상</button>' +
         '<button type="button" id="eb-mail" role="menuitem">부서장에게 확인 요청 메일</button>' +
         '<button type="button" id="eb-dupes" role="menuitem">교육이력대장 중복 정리</button></div>';
       hd.appendChild(d);
@@ -5768,7 +5871,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.100';
+  var SERVER_EXPECT = 'v21.102';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -6648,6 +6751,17 @@ let CFG={
   stampName: localStorage.getItem('bm_stampName') || DEFAULT_CFG.stampName,  // ★ 결재 도장 이름
 };
 let empList=[], DEPT_EDU={}, MSDS_EDU={};
+// v21.101 교육일지 대상자 [추가]: 고른 직원 → 같은 이름이 여럿이면 지금 부서 · 그래도 여럿이면 목록에서 고르게
+function bmPartEmp(pfx, name, dept){
+  var pk = (window.BM_PICK || {})[pfx];
+  if(pk && pk.name === name) return pk;
+  var L = (typeof empList !== 'undefined' ? empList : []).filter(function(e){ return e.name === name || (e.hrName || '') === name; });
+  if(L.length > 1 && dept){ var d = L.filter(function(e){ return e.dept === dept; }); if(d.length) L = d; }
+  if(L.length > 1){ L = L.filter(function(e){ return !/퇴사/.test(e.status || ''); }); }
+  if(L.length > 1) return { many: L.length };
+  var e = L[0];
+  return e ? { name: e.name, dept: e.dept, join: e.joinDate || e.join || '', empNo: e.empNo || '' } : null;
+}
 // v21.100 인사 사이트 동명이인 구분 글자(박서영A · 박서영(B)) 떼고 보여 줌 — 서버 baseName_ 과 같은 규칙
 function bmBaseName(n){ var t=String(n==null?'':n).replace(/\s+/g,'').trim(); var m=/^([가-힣]{2,5})[\(\[\-_]?[A-Za-z0-9]{1,2}[\)\]]?$/.exec(t); return m?m[1]:t; }
 function bmNameHtml(n){ var e=function(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }; var b=bmBaseName(n); return b===String(n==null?'':n).trim() ? e(b) : '<span title="인사 이름: '+e(n)+'">'+e(b)+'</span>'; }
@@ -8958,11 +9072,12 @@ function e1AddPart(){
   const name=document.getElementById('e1-nq').value.trim();
   if(!name){toast('이름을 입력하세요','err');return;}
   // ★ 입사일: empList 우선, 없으면 필드값 사용
-  const empMatch=empList.find(e=>e.name===name);
-  const join=empMatch&&empMatch.joinDate ? empMatch.joinDate
-            : empMatch&&empMatch.join    ? empMatch.join
-            : document.getElementById('e1-join').value;
-  const empNo=empMatch?empMatch.empNo||'':'';
+  const pk=bmPartEmp('e1',name,(typeof e1!=='undefined'&&e1.dept)||'');
+  if(pk&&pk.many){ toast('같은 이름 직원이 '+pk.many+'명입니다 — 이름을 다시 입력해 목록에서 부서 · 입사일을 보고 고르세요','err'); try{ searchEmp('e1',name); }catch(_){} return; }
+  const join=pk&&pk.join ? pk.join : document.getElementById('e1-join').value;
+  const empNo=pk?pk.empNo||'':'';
+  if(empNo && e1.parts.some(p=>p.empNo===empNo)){ toast(name+' 님은 이미 대상자에 있습니다','err'); return; }
+  try{ delete window.BM_PICK['e1']; }catch(_){}
   e1.parts.push({name,join,empNo});
   // ★ 추가 후 입력 필드 초기화 (입사일이 다음 사람에 오염되지 않도록)
   document.getElementById('e1-nq').value='';
@@ -8979,11 +9094,12 @@ function e2AddPart(){
   const name=document.getElementById('e2-nq').value.trim();
   if(!name){toast('이름을 입력하세요','err');return;}
   // ★ 입사일: empList 우선
-  const empMatch=empList.find(e=>e.name===name);
-  const join=empMatch&&empMatch.joinDate ? empMatch.joinDate
-            : empMatch&&empMatch.join    ? empMatch.join
-            : document.getElementById('e2-join').value;
-  const empNo=empMatch?empMatch.empNo||'':'';
+  const pk=bmPartEmp('e2',name,(typeof e2!=='undefined'&&e2.dept)||'');
+  if(pk&&pk.many){ toast('같은 이름 직원이 '+pk.many+'명입니다 — 이름을 다시 입력해 목록에서 부서 · 입사일을 보고 고르세요','err'); try{ searchEmp('e2',name); }catch(_){} return; }
+  const join=pk&&pk.join ? pk.join : document.getElementById('e2-join').value;
+  const empNo=pk?pk.empNo||'':'';
+  if(empNo && e2.parts.some(p=>p.empNo===empNo)){ toast(name+' 님은 이미 대상자에 있습니다','err'); return; }
+  try{ delete window.BM_PICK['e2']; }catch(_){}
   e2.parts.push({name,join,empNo});
   // ★ 추가 후 초기화
   document.getElementById('e2-nq').value='';
@@ -9474,6 +9590,7 @@ function searchEmp(pfx,q){
   }).join('');
 }
 function selectEmp(pfx,name,dept,join,gender,empNo){
+  try{ (window.BM_PICK = window.BM_PICK || {})[pfx] = { name: name, dept: dept || '', join: join || '', empNo: empNo || '' }; }catch(_){}
   document.getElementById(pfx+'-nq').value=name;
   document.getElementById(pfx+'-nres').style.display='none';
 
