@@ -5508,7 +5508,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     if(x.success) board(); else b.disabled = false;
   });
   // 관리자 > 교육 현황 맨 위
-  async function board(){
+  async function board(fresh){
     var host = document.getElementById('edu-board');
     if(!host){
       host = document.createElement('div'); host.id = 'edu-board';
@@ -5517,8 +5517,8 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       if(!body) return;
       body.insertBefore(host, body.firstChild);
     }
-    host.innerHTML = '<div style="color:#5A5650">교육 이수 현황 계산 중…</div>';
-    var r = await BMAUTH.post('edu.status', {});
+    host.innerHTML = '<div style="color:#5A5650">' + (fresh ? '시트를 다시 읽는 중…' : '교육 이수 현황 계산 중…') + '</div>';
+    var r = await BMAUTH.post('edu.status', fresh ? { fresh: true } : {});
     if(!r.success){ host.innerHTML = '<div style="color:#A3302A">' + esc(r.error || '실패') + (/unknown op/.test(r.error || '') ? ' — 서버(Code.gs)를 v20.0 이상으로 배포하세요.' : '') + '</div>'; return; }
     edu = r;
     // v20.4: 화면만 새 버전이고 서버(Code.gs)가 이전 버전이면 새 기능이 조용히 실패 → 맨 위에 배포 안내
@@ -5569,7 +5569,9 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       var x = await BMAUTH.post('edu.askMail', { depts: pend });
       say(x.success ? x.sent + '개 부서에 보냈습니다' + (x.noMail.length ? ' · 이메일 없음: ' + x.noMail.join(', ') : '') : (x.error || '실패'), x.success ? 'ok' : 'err');
     };
-    document.getElementById('eb-nc').onclick = function(){ var h = document.getElementById('eb-manual'); if(h.getAttribute('data-mode') === 'nc'){ h.innerHTML = ''; h.removeAttribute('data-mode'); return; } h.setAttribute('data-mode', 'nc'); ncUI(); };
+    document.getElementById('eb-nc').onclick = async function(){ var h = document.getElementById('eb-manual'); if(h.getAttribute('data-mode') === 'nc'){ h.innerHTML = ''; h.removeAttribute('data-mode'); return; }
+      h.setAttribute('data-mode', 'nc'); h.innerHTML = '<div style="color:#5A5650;padding:8px 0">시트 최신 내용을 읽는 중…</div>';
+      await board(true); var h2 = document.getElementById('eb-manual'); if(h2){ h2.setAttribute('data-mode', 'nc'); ncUI(); } };
     if(false) (async function(){
       var chem = (prompt('새로 들인 물질(제품) 이름') || '').trim(); if(!chem) return;
       var deps = (prompt('사용 부서 (쉼표로 구분, 병동 전체는 "병동")') || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean); if(!deps.length) return;
@@ -5603,7 +5605,9 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         }).join('') + '</table></div>' : '') +
       '<div style="border-top:1px solid #DDDBD5;padding-top:10px"><b style="font-size:14px">' + (edit ? '대상 고치기 · ' + esc(cur.chem) + ' (' + esc(cur.dept) + ')' : '새 물질 등록') + '</b>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">' +
-        (edit && cur.appDept && cur.appDept !== cur.dept ? '<span style="font-size:13px;color:#5A5650">직원 부서: ' + esc(cur.appDept) + ' (부서매핑)</span>' : '') +
+        (edit ? '<label style="font-size:13px">사용 부서 <select id="nc-dept" style="' + IN + '">' + (depts.concat(['병동']).indexOf(cur.dept) < 0 ? '<option value="' + esc(cur.dept) + '" selected>' + esc(cur.dept) + ' (시트에 적힌 이름)</option>' : '') +
+          depts.concat(['병동']).map(function(d){ return '<option value="' + esc(d) + '"' + (d === cur.dept ? ' selected' : '') + '>' + esc(d) + '</option>'; }).join('') + '</select></label>' : '') +
+        (edit && cur.appDept && cur.appDept !== cur.dept ? '<span style="font-size:13px;color:#5A5650" id="nc-appdept">직원 부서: ' + esc(cur.appDept) + ' (부서매핑)</span>' : '') +
         (edit ? '' : '<input id="nc-chem" placeholder="물질(제품) 이름" style="' + IN + ';width:200px">' +
           '<select id="nc-dept" style="' + IN + '"><option value="">사용 부서</option>' + depts.concat(['병동']).map(function(d){ return '<option>' + esc(d) + '</option>'; }).join('') + '</select>') +
         '<label style="font-size:13px"><input type="radio" name="nc-scope" value="all"' + (cur.who.length ? '' : ' checked') + '> 부서 전체가 지금 사용</label>' +
@@ -5614,9 +5618,9 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><button type="button" class="eb-btn" id="nc-selall">보이는 직원 전체 선택</button><button type="button" class="eb-btn" id="nc-selnone">선택 해제</button><span id="nc-cnt" style="font-size:13px;color:#345C12;font-weight:700"></span></div>' +
         '<div id="nc-list" style="max-height:280px;overflow:auto;border:1px solid #ECEBE7;border-radius:6px;background:#fff;padding:6px"></div></div>' +
       '<div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="eb-btn" id="nc-save" style="background:#4C8A1D;color:#fff;border-color:#4C8A1D">' + (edit ? '저장' : '등록') + '</button>' +
-        (edit ? '<button type="button" class="eb-btn" id="nc-cancel">새 물질 등록으로</button>' : '') + '<button type="button" class="eb-btn" id="nc-close">닫기</button></div></div></div>';
+        (edit ? '<button type="button" class="eb-btn" id="nc-cancel">새 물질 등록으로</button>' : '') + '<button type="button" class="eb-btn" id="nc-fresh" title="구글 시트에서 직접 고친 내용을 바로 읽어 옵니다">시트 다시 읽기</button><button type="button" class="eb-btn" id="nc-close">닫기</button></div></div></div>';
     var picked = {}; cur.who.forEach(function(w){ picked[w] = 1; });
-    var deptOf = function(){ return edit ? (cur.appDept || cur.dept) : (document.getElementById('nc-dept') || {}).value || ''; };
+    var deptOf = function(){ var v = (document.getElementById('nc-dept') || {}).value || ''; return edit && v === cur.dept ? (cur.appDept || cur.dept) : v; };
     var nd = function(v){ return String(v || '').replace(/\s+/g, ''); };
     var inDept = function(p, d){ return d === '병동' ? /병동/.test(p.dept) : nd(p.dept) === nd(d) || nd(p.unit) === nd(d); };
     function list(){
@@ -5634,25 +5638,27 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     document.getElementById('nc-selall').onclick = function(){ document.querySelectorAll('#nc-list [data-ncw]').forEach(function(x){ x.checked = true; picked[x.getAttribute('data-ncw')] = 1; }); cnt2(); };
     document.getElementById('nc-selnone').onclick = function(){ picked = {}; document.querySelectorAll('#nc-list [data-ncw]').forEach(function(x){ x.checked = false; }); cnt2(); };
     host.querySelectorAll('input[name="nc-scope"]').forEach(function(r){ r.onchange = function(){ document.getElementById('nc-pick').hidden = r.value !== 'pick' || !r.checked; list(); }; });
-    var dsel = document.getElementById('nc-dept'); if(dsel) dsel.onchange = list;
+    var dsel = document.getElementById('nc-dept'); if(dsel) dsel.onchange = function(){ if(edit){ picked = {}; var a = document.getElementById('nc-appdept'); if(a) a.hidden = dsel.value !== cur.dept; } list(); };
     document.getElementById('nc-q').oninput = list;
     list();
     host.querySelectorAll('[data-ncedit]').forEach(function(b){ b.onclick = function(){ var n = L[+b.getAttribute('data-ncedit')]; ncUI({ row: n.row, chem: n.chem, dept: n.dept, appDept: n.appDept || n.dept, who: n.who.slice(), allFrom: n.allFrom }); }; });
     document.getElementById('nc-close').onclick = function(){ host.innerHTML = ''; host.removeAttribute('data-mode'); };
     var cc = document.getElementById('nc-cancel'); if(cc) cc.onclick = function(){ ncUI(); };
+    document.getElementById('nc-fresh').onclick = async function(){ await board(true); var h2 = document.getElementById('eb-manual'); if(h2){ h2.setAttribute('data-mode', 'nc'); ncUI(); } say('시트를 다시 읽었습니다', 'ok'); };
     document.getElementById('nc-save').onclick = async function(){
       var pick = (host.querySelector('input[name="nc-scope"]:checked') || {}).value === 'pick';
       var who = pick ? Object.keys(picked) : [], all = pick ? document.getElementById('nc-all').value : '';
       if(pick && !who.length){ say('지금 쓰는 직원을 1명 이상 고르세요', 'err'); return; }
       var x;
-      if(edit) x = await BMAUTH.post('edu.newChemTarget', { row: cur.row, chem: cur.chem, dept: cur.dept, who: who, allFrom: all });
+      var nDept = edit ? (document.getElementById('nc-dept') || {}).value || cur.dept : '';
+      if(edit) x = await BMAUTH.post('edu.newChemTarget', { row: cur.row, chem: cur.chem, dept: cur.dept, who: who, allFrom: all, newDept: nDept !== cur.dept ? nDept : '' });
       else {
         var chem = document.getElementById('nc-chem').value.trim(), dept = deptOf();
         if(!chem || !dept){ say('물질 이름과 사용 부서를 넣으세요', 'err'); return; }
         x = await BMAUTH.post('edu.newChem', { chem: chem, depts: [dept], who: who, allFrom: all });
       }
       if(!x.success){ say(x.error || '실패', 'err'); return; }
-      say((edit ? '대상을 고쳤습니다' : '새 물질 교육 대상을 만들었습니다') + (who.length ? ' · 지금 ' + who.length + '명' + (all ? ' · ' + all + '부터 부서 전체' : '') : ' · 부서 전체'), 'ok');
+      say((edit ? '대상을 고쳤습니다' + (x.dept && x.dept !== cur.dept ? ' · 부서 ' + x.dept : '') : '새 물질 교육 대상을 만들었습니다') + (who.length ? ' · 지금 ' + who.length + '명' + (all ? ' · ' + all + '부터 부서 전체' : '') : ' · 부서 전체'), 'ok');
       await board();
       var h = document.getElementById('eb-manual'); if(h){ h.setAttribute('data-mode', 'nc'); ncUI(); }
     };
@@ -5704,12 +5710,14 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<button type="button" id="eb-bulk-btn" role="menuitem">전 부서 일괄 수기 이수</button>' +
         '<button type="button" id="eb-nc" role="menuitem">새 물질 교육 등록 · 대상</button>' +
         '<button type="button" id="eb-mail" role="menuitem">부서장에게 확인 요청 메일</button>' +
-        '<button type="button" id="eb-dupes" role="menuitem">교육이력대장 중복 정리</button></div>';
+        '<button type="button" id="eb-dupes" role="menuitem">교육이력대장 중복 정리</button>' +
+        '<button type="button" id="eb-fresh" role="menuitem">시트 다시 읽기 (시트에서 고친 내용 바로 반영)</button></div>';
       hd.appendChild(d);
       // 메뉴 바깥을 누르면 열린 메뉴(작업 · 더보기)를 모두 닫음 · 하나를 열면 다른 메뉴는 닫힘
       document.addEventListener('click', function(ev){ document.querySelectorAll('#adm-pane-edu details.eb-work[open]').forEach(function(x){ if(!x.contains(ev.target)) x.open = false; }); });
       d.addEventListener('click', function(ev){ if(ev.target.closest('.eb-menu button')) d.open = false; });
       document.getElementById('eb-dupes').onclick = function(){ dupes(); };
+      document.getElementById('eb-fresh').onclick = async function(){ var h = document.getElementById('eb-manual'), m = h && h.getAttribute('data-mode'); await board(true); say('시트를 다시 읽었습니다', 'ok'); if(m === 'nc'){ var h2 = document.getElementById('eb-manual'); if(h2){ h2.setAttribute('data-mode', 'nc'); ncUI(); } } };
     }
     var body = pane.querySelector('.adm-card-body');
     if(body && !document.getElementById('eb-pane-rec')){
@@ -5878,7 +5886,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.103';
+  var SERVER_EXPECT = 'v21.104';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -6131,6 +6139,13 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="cfg-b" data-c="ghfind">드라이브에 없는 PDF 찾기</button><button type="button" class="cfg-b" data-c="ghmove" id="cfg-gh-move" disabled>드라이브로 복사</button></span>' +
         '<div id="cfg-gh" style="font-size:12px;margin-top:6px;line-height:1.6"></div></section>' +
       // v21.13 월별 백업 — 엑셀(부서별 명단 · 입사일 · 교육일 · 이수) + 일지 PDF 원본을 매월 드라이브 백업 폴더에 → PC는 구글 드라이브 데스크톱 앱으로 자동 저장
+      // v21.104 계정 이전 — 드라이브 용량은 파일 주인 계정에서 빠짐 → 옛 주인 파일을 새 주인 소유로 복사
+      '<section class="cfg-c" id="cfg-mig-sec"><h4>계정 이전 (드라이브 용량)</h4>' +
+        '<p>구글 시트 소유권을 새 계정으로 넘긴 뒤, 옛 계정 드라이브의 데이터 · 백업 폴더를 새 계정 드라이브로 복사합니다 (폴더 구조 그대로 · 원본은 지우지 않음). ' +
+          '시트와 기록 파일에 적힌 MSDS PDF 링크도 새 파일 주소로 바꿉니다. 이전 중(보통 30분~1시간)에는 교육일지 PDF 등 파일 저장이 잠시 막히니 사용이 적은 시간에 하세요.</p>' +
+        '<dl id="cfg-mig-st"><dt>상태</dt><dd>확인 중…</dd></dl>' +
+        '<span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="cfg-b" data-c="migrun" id="cfg-mig-run" disabled>데이터 이전 시작</button><button type="button" class="cfg-b" data-c="migst">상태 새로 보기</button></span>' +
+        '<div id="cfg-mig" style="font-size:12px;margin-top:6px;line-height:1.6"></div></section>' +
       '<section class="cfg-c"><h4>월별 백업 (내 PC 자동 저장)</h4>' +
         '<p>매월 1일 새벽 5시에 <b>엑셀</b>(요약 · 부서별 직원 명단 · 입사일 · 최근 교육일 · 이수 상태 · 교육이력대장)을 새로 만들고, <b>교육일지 · 보호구 PDF 원본</b> 중 새 파일을 백업 폴더에 더합니다. 백업 폴더에서는 아무것도 지우지 않습니다. 끝나면 엑셀을 메일로도 보냅니다. PC에 <b>구글 드라이브 데스크톱</b>을 설치해 두면 이 폴더가 PC에 자동으로 저장됩니다.</p>' +
         '<dl id="cfg-bk-st"><dt>상태</dt><dd>확인 중…</dd></dl>' +
@@ -6225,6 +6240,16 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
                   document.getElementById('cfg-bk').innerHTML = x.success ? '<span class="cfg-ok">매월 자동 백업을 ' + (x.on ? '켰습니다 (매월 1일 새벽 5시)' : '껐습니다') + '</span>' : '<span class="cfg-bad">' + esc(x.error || '실패') + '</span>';
                   bkStatus();
                 },
+                migst: function(){ migStatus(); },
+                migrun: async function(){
+                  if(!confirm('옛 계정 드라이브의 데이터 · 백업 파일을 지금 이 서버 계정 드라이브로 복사합니다 (원본은 남김).\n\n이전 중(보통 30분~1시간)에는 교육일지 PDF 등 파일 저장이 잠시 막힙니다. 시작할까요?')) return;
+                  var el = document.getElementById('cfg-mig'), b = document.getElementById('cfg-mig-run'); b.disabled = true;
+                  el.textContent = '복사하는 중… (처음 4~5분은 이 화면에서 기다리고, 그 뒤에는 서버가 1분마다 자동으로 이어서 합니다)';
+                  var x = await post('mig.start', {});
+                  if(!x.success){ el.innerHTML = '<span class="cfg-bad">' + esc(/unknown op/.test(x.error || '') ? '서버 v21.104 이상 필요 (Code.gs 배포)' : (x.error || '실패')) + '</span>'; b.disabled = false; return; }
+                  el.innerHTML = '<span class="cfg-ok">' + (x.state && x.state.phase === 'done' ? '이전을 마쳤습니다' : '이전을 시작했습니다 — 창을 닫아도 서버가 이어서 하고, 끝나면 메일을 보냅니다') + '</span>';
+                  migShow(x);
+                },
                 bkopen: function(){ var u = document.getElementById('cfg-bk-open').getAttribute('data-url'); if(u) window.open(u, '_blank'); },
                 bkhelp: function(){
                   document.getElementById('cfg-bk').innerHTML = '<ol style="margin:4px 0 0;padding-left:18px">' +
@@ -6249,6 +6274,31 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       var op = document.getElementById('cfg-bk-open'); if(op && x.folderUrl){ op.disabled = false; op.setAttribute('data-url', x.folderUrl); }
     }
     bkStatus();
+    // v21.104 계정 이전 상태 (실행 계정 · 시트 주인 · 데이터 폴더 주인 · 진행)
+    var migTimer = null;
+    function migShow(x){
+      var dl = document.getElementById('cfg-mig-st'); if(!dl) return;
+      var S = x.state || {}, ph = S.phase || '', doing = ph && ph !== 'done';
+      var phase = { copy: '파일 복사', external: '폴더 밖 링크 파일 복사', relink: '링크 새 주소로 바꾸기' }[ph] || '';
+      dl.innerHTML = '<dt>서버 실행 계정</dt><dd>' + esc(x.runAs || '-') + (x.runAsOk ? '' : ' <span class="cfg-bad">시트 주인과 다름 — 시트 주인 계정으로 웹 앱을 배포하세요</span>') + '</dd>' +
+        '<dt>시트 주인</dt><dd>' + esc(x.sheetOwner || '-') + '</dd>' +
+        '<dt>데이터 폴더 주인</dt><dd>' + esc(x.dataOwner || '-') + (x.need ? ' <span class="cfg-bad">옛 계정 — 이전 필요</span>' : x.dataOwner ? ' <span class="cfg-ok">서버 계정과 같음</span>' : '') + '</dd>' +
+        (x.backupOwner ? '<dt>백업 폴더 주인</dt><dd>' + esc(x.backupOwner) + '</dd>' : '') +
+        '<dt>이전</dt><dd>' + (doing ? '<b>진행 중</b> · ' + phase + ' · 복사 ' + (S.copied || 0) + '개' + (S.external ? ' · 외부 ' + S.external + '개' : '') + (x.pending ? ' · 1분마다 자동으로 이어서' : '') + (x.locked ? ' · 파일 저장 잠시 막음' : '')
+          : ph === 'done' ? '<span class="cfg-ok">완료</span> ' + esc(String(S.doneAt || '').replace('T', ' ').slice(0, 16)) + ' · 복사 ' + (S.copied || 0) + '개 · 링크 바꿈 ' + ((S.relinkedCells || 0) + (S.relinkedFiles || 0)) + '곳'
+          : x.need ? '아직 안 함' : '필요 없음') + '</dd>' +
+        (S.errors && S.errors.length ? '<dt>문제</dt><dd class="cfg-bad">' + S.errors.slice(-5).map(esc).join('<br>') + '</dd>' : '');
+      var b = document.getElementById('cfg-mig-run'); if(b){ b.disabled = !x.runAsOk || !(x.need || doing); b.textContent = doing ? '지금 이어서 하기' : '데이터 이전 시작'; }
+      clearTimeout(migTimer);
+      if(doing) migTimer = setTimeout(function(){ if(document.getElementById('cfg-mig-st')) migStatus(); }, 30000);
+    }
+    async function migStatus(){
+      var dl = document.getElementById('cfg-mig-st'); if(!dl) return;
+      var x = await post('mig.status', {});
+      if(!x.success){ dl.innerHTML = '<dt>상태</dt><dd class="cfg-bad">' + esc(/unknown op/.test(x.error || '') ? '서버 v21.104 이상 필요 (Code.gs 배포)' : (x.error || '확인 실패')) + '</dd>'; return; }
+      migShow(x);
+    }
+    migStatus();
     var ocIn = document.getElementById('cfg-law-oc'); if(ocIn) ocIn.onkeydown = function(e){ if(e.key === 'Enter') act.lawoc(); };
     // v21.2 AI 도우미 질문 · 답 (시트 AI도우미_FAQ) — 찾기 · 추가 · 삭제 · 빠른 질문 · 저장
     var faqRows = [], faqDefaults = [], faqFilter = '';
