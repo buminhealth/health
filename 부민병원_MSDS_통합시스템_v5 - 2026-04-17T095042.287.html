@@ -5886,7 +5886,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
    - 설정: 결재자 · 알림 메일 · 서버 버전 · AI 키 상태 · 이 PC 저장 공간을 한 화면에서 확인 */
 (function(){
   if(window.BMDASH) return;
-  var SERVER_EXPECT = 'v21.104';
+  var SERVER_EXPECT = 'v21.105';
   // v21.10: 'v21.9' < 'v21.10'을 글자 순서가 아니라 숫자로 비교
   function bmVerLess(a, b){
     var p = function(v){ return (String(v).match(/v?(\d+(?:\.\d+)*)/) || [,'0'])[1].split('.').map(Number); };
@@ -6140,6 +6140,12 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<div id="cfg-gh" style="font-size:12px;margin-top:6px;line-height:1.6"></div></section>' +
       // v21.13 월별 백업 — 엑셀(부서별 명단 · 입사일 · 교육일 · 이수) + 일지 PDF 원본을 매월 드라이브 백업 폴더에 → PC는 구글 드라이브 데스크톱 앱으로 자동 저장
       // v21.104 계정 이전 — 드라이브 용량은 파일 주인 계정에서 빠짐 → 옛 주인 파일을 새 주인 소유로 복사
+      // v21.105 드라이브 용량 — 80 · 90 · 95%에서 보건관리자 메일 · 자동 정리 기록
+      '<section class="cfg-c" id="cfg-st-sec"><h4>드라이브 용량</h4>' +
+        '<p>서버 계정(구글 시트 주인)의 구글 저장공간입니다. Gmail · 구글 포토도 함께 셉니다. <b>80 · 90 · 95%</b>를 넘으면 보건관리자에게 메일을 한 번씩 보냅니다. 하루 지난 업로드 조각과 1년 지난 월별 엑셀(해마다 마지막 1개는 남김)은 자동으로 휴지통에 넣습니다 (휴지통은 30일 뒤 비워짐).</p>' +
+        '<div id="cfg-st-bar" style="height:12px;border-radius:6px;background:#ECEBE7;overflow:hidden;margin:6px 0" role="progressbar" aria-label="드라이브 사용량" aria-valuemin="0" aria-valuemax="100"><div style="height:100%;width:0;background:#67AF28"></div></div>' +
+        '<dl id="cfg-st"><dt>사용량</dt><dd>확인 중…</dd></dl>' +
+        '<span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="cfg-b" data-c="stst">새로 보기</button><button type="button" class="cfg-b" data-c="stquota">큰 파일 보기 (구글 드라이브)</button></span></section>' +
       '<section class="cfg-c" id="cfg-mig-sec"><h4>계정 이전 (드라이브 용량)</h4>' +
         '<p>구글 시트 소유권을 새 계정으로 넘긴 뒤, 옛 계정 드라이브의 데이터 · 백업 폴더를 새 계정 드라이브로 복사합니다 (폴더 구조 그대로 · 원본은 지우지 않음). ' +
           '시트와 기록 파일에 적힌 MSDS PDF 링크도 새 파일 주소로 바꿉니다. 이전 중(보통 30분~1시간)에는 교육일지 PDF 등 파일 저장이 잠시 막히니 사용이 적은 시간에 하세요.</p>' +
@@ -6147,7 +6153,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
         '<span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="cfg-b" data-c="migrun" id="cfg-mig-run" disabled>데이터 이전 시작</button><button type="button" class="cfg-b" data-c="migst">상태 새로 보기</button></span>' +
         '<div id="cfg-mig" style="font-size:12px;margin-top:6px;line-height:1.6"></div></section>' +
       '<section class="cfg-c"><h4>월별 백업 (내 PC 자동 저장)</h4>' +
-        '<p>매월 1일 새벽 5시에 <b>엑셀</b>(요약 · 부서별 직원 명단 · 입사일 · 최근 교육일 · 이수 상태 · 교육이력대장)을 새로 만들고, <b>교육일지 · 보호구 PDF 원본</b> 중 새 파일을 백업 폴더에 더합니다. 백업 폴더에서는 아무것도 지우지 않습니다. 끝나면 엑셀을 메일로도 보냅니다. PC에 <b>구글 드라이브 데스크톱</b>을 설치해 두면 이 폴더가 PC에 자동으로 저장됩니다.</p>' +
+        '<p>매월 1일 새벽 5시에 <b>엑셀</b>(요약 · 부서별 직원 명단 · 입사일 · 최근 교육일 · 이수 상태 · 교육이력대장)을 새로 만들고, 1년 지난 엑셀은 해마다 마지막 1개만 남깁니다. 끝나면 엑셀을 메일로도 보냅니다. <b>PDF 원본은 데이터 폴더에 그대로</b> 두고 같은 드라이브 안에 사본은 만들지 않습니다 (용량 두 배 방지 · 재발급으로 바뀐 예전 PDF는 「바뀐 PDF 예전판」에 보관). PC에도 두려면 <b>구글 드라이브 데스크톱</b>으로 백업 폴더와 데이터 폴더를 내려받으세요 (아래 [PC 설정 방법]).</p>' +
         '<dl id="cfg-bk-st"><dt>상태</dt><dd>확인 중…</dd></dl>' +
         '<span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="cfg-b" data-c="bkrun">지금 백업</button><button type="button" class="cfg-b" data-c="bkon" id="cfg-bk-on">매월 자동 백업 켜기</button><button type="button" class="cfg-b" data-c="bkopen" id="cfg-bk-open" disabled>백업 폴더 열기</button><button type="button" class="cfg-b" data-c="bkhelp">PC 설정 방법</button></span>' +
         '<div id="cfg-bk" style="font-size:12px;margin-top:6px;line-height:1.6"></div></section>' +
@@ -6231,7 +6237,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
                   var el = document.getElementById('cfg-bk'); el.textContent = '백업하는 중… (엑셀을 만들고 새 PDF를 복사합니다. 처음에는 몇 분 걸립니다)';
                   var x = await post('backup.run', {});
                   if(!x.success){ el.innerHTML = '<span class="cfg-bad">' + esc(/unknown op/.test(x.error || '') ? '서버 v21.13 이상 필요 (Code.gs 배포)' : (x.error || '실패')) + '</span>'; return; }
-                  el.innerHTML = '<span class="cfg-ok">엑셀 저장: ' + esc(x.last.excel) + '</span> · PDF 새로 복사 ' + x.last.copied + '개' + (x.last.done ? ' · 메일 보냄' : ' · <b>PDF가 많아 2분 뒤 서버가 이어서 복사합니다</b>');
+                  el.innerHTML = '<span class="cfg-ok">엑셀 저장: ' + esc(x.last.excel) + '</span>' + (x.last.clean && x.last.clean.xlsx ? ' · 오래된 엑셀 ' + x.last.clean.xlsx + '개 정리' : '') + (x.last.storage && x.last.storage.pct != null ? ' · 드라이브 ' + x.last.storage.pct + '%' : '') + ' · 메일 보냄'; stStatus();
                   bkStatus();
                 },
                 bkon: async function(){
@@ -6241,8 +6247,12 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
                   bkStatus();
                 },
                 migst: function(){ migStatus(); },
+                stst: function(){ stStatus(); },
+                stquota: function(){ window.open('https://drive.google.com/drive/quota', '_blank'); },
                 migrun: async function(){
-                  if(!confirm('옛 계정 드라이브의 데이터 · 백업 파일을 지금 이 서버 계정 드라이브로 복사합니다 (원본은 남김).\n\n이전 중(보통 30분~1시간)에는 교육일지 PDF 등 파일 저장이 잠시 막힙니다. 시작할까요?')) return;
+                  var rb = document.getElementById('cfg-mig-run');
+                  if(rb && rb.getAttribute('data-rescue') === '1'){ if(!confirm('옛 계정 백업의 PDF 사본 중 지금 데이터 폴더에 없는 것(지웠거나 재발급 전 PDF)만 새 백업 폴더로 가져옵니다. 파일 저장은 막지 않습니다. 시작할까요?')) return; }
+                  else if(!confirm('옛 계정 드라이브의 데이터 · 백업 파일을 지금 이 서버 계정 드라이브로 복사합니다 (원본은 남김).\n\n이전 중(보통 30분~1시간)에는 교육일지 PDF 등 파일 저장이 잠시 막힙니다. 시작할까요?')) return;
                   var el = document.getElementById('cfg-mig'), b = document.getElementById('cfg-mig-run'); b.disabled = true;
                   el.textContent = '복사하는 중… (처음 4~5분은 이 화면에서 기다리고, 그 뒤에는 서버가 1분마다 자동으로 이어서 합니다)';
                   var x = await post('mig.start', {});
@@ -6255,7 +6265,7 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
                   document.getElementById('cfg-bk').innerHTML = '<ol style="margin:4px 0 0;padding-left:18px">' +
                     '<li>PC에 <b>구글 드라이브 데스크톱</b>(Google Drive for desktop)을 설치하고, 이 시스템 서버를 만든 구글 계정(구글 시트 소유자)으로 로그인합니다.</li>' +
                     '<li>드라이브 설정 → <b>내 드라이브 → 파일 미러링</b>을 고릅니다. (스트리밍이면 백업 폴더를 오른쪽 클릭 → <b>오프라인으로 사용 가능</b>)</li>' +
-                    '<li>PC의 드라이브(G:) 또는 내 드라이브 폴더에 「부민보건관리_월별백업 (비공개)」가 보이면 끝입니다. 매월 1일 뒤 PC가 켜지면 새 엑셀 · PDF가 자동으로 내려옵니다.</li>' +
+                    '<li>PC의 드라이브(G:) 또는 내 드라이브 폴더에 「부민보건관리_월별백업 (비공개)」와 <b>「부민보건관리_데이터 (비공개)」</b>가 보이면 끝입니다 (스트리밍이면 두 폴더 모두 오프라인으로). 일지 · 수령증 PDF는 데이터 폴더에, 월별 엑셀은 백업 폴더에 있어 PC가 켜지면 자동으로 내려옵니다.</li>' +
                     '<li>보안: 그 PC는 윈도우 로그인 비밀번호를 쓰고 혼자 쓰는 업무 PC여야 합니다 (직원 서명 · 명단이 들어 있음).</li></ol>';
                 },
                 ghmove: async function(){ await bmGhMove(document.getElementById('cfg-gh'), document.getElementById('cfg-gh-move')); },
@@ -6267,8 +6277,8 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       var x = await post('backup.status', {});
       if(!x.success){ dl.innerHTML = '<dt>상태</dt><dd class="cfg-bad">' + esc(/unknown op/.test(x.error || '') ? '서버 v21.13 이상 필요 (Code.gs 배포)' : (x.error || '확인 실패')) + '</dd>'; return; }
       var L = x.last || {};
-      dl.innerHTML = '<dt>매월 자동 백업</dt><dd>' + (x.on ? '<span class="cfg-ok">켜짐</span> (매월 1일 새벽 5시)' : '<span class="cfg-bad">꺼짐</span>') + (x.pending ? ' · PDF 이어서 복사 중' : '') + '</dd>' +
-        '<dt>마지막 백업</dt><dd>' + (L.at ? esc(String(L.at).replace('T', ' ').slice(0, 16)) + ' · ' + esc(L.excel || '') + ' · PDF ' + (L.copied || 0) + '개' + (L.error ? ' · <span class="cfg-bad">' + esc(L.error) + '</span>' : '') : '아직 없음') + '</dd>' +
+      dl.innerHTML = '<dt>매월 자동 백업</dt><dd>' + (x.on ? '<span class="cfg-ok">켜짐</span> (매월 1일 새벽 5시)' : '<span class="cfg-bad">꺼짐</span>') + '</dd>' +
+        '<dt>마지막 백업</dt><dd>' + (L.at ? esc(String(L.at).replace('T', ' ').slice(0, 16)) + ' · ' + esc(L.excel || '') + (L.error ? ' · <span class="cfg-bad">' + esc(L.error) + '</span>' : '') : '아직 없음') + '</dd>' +
         '<dt>백업 폴더</dt><dd>' + esc(x.folderName || '') + '</dd>';
       var on = document.getElementById('cfg-bk-on'); if(on){ on.textContent = x.on ? '매월 자동 백업 끄기' : '매월 자동 백업 켜기'; on.setAttribute('data-on', x.on ? '1' : '0'); }
       var op = document.getElementById('cfg-bk-open'); if(op && x.folderUrl){ op.disabled = false; op.setAttribute('data-url', x.folderUrl); }
@@ -6279,16 +6289,16 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
     function migShow(x){
       var dl = document.getElementById('cfg-mig-st'); if(!dl) return;
       var S = x.state || {}, ph = S.phase || '', doing = ph && ph !== 'done';
-      var phase = { copy: '파일 복사', external: '폴더 밖 링크 파일 복사', relink: '링크 새 주소로 바꾸기' }[ph] || '';
+      var phase = { copy: '파일 복사', external: '폴더 밖 링크 파일 복사', relink: '링크 새 주소로 바꾸기', rescue: '옛 백업에서 지운 PDF 가져오기' }[ph] || '';
       dl.innerHTML = '<dt>서버 실행 계정</dt><dd>' + esc(x.runAs || '-') + (x.runAsOk ? '' : ' <span class="cfg-bad">시트 주인과 다름 — 시트 주인 계정으로 웹 앱을 배포하세요</span>') + '</dd>' +
         '<dt>시트 주인</dt><dd>' + esc(x.sheetOwner || '-') + '</dd>' +
         '<dt>데이터 폴더 주인</dt><dd>' + esc(x.dataOwner || '-') + (x.need ? ' <span class="cfg-bad">옛 계정 — 이전 필요</span>' : x.dataOwner ? ' <span class="cfg-ok">서버 계정과 같음</span>' : '') + '</dd>' +
         (x.backupOwner ? '<dt>백업 폴더 주인</dt><dd>' + esc(x.backupOwner) + '</dd>' : '') +
         '<dt>이전</dt><dd>' + (doing ? '<b>진행 중</b> · ' + phase + ' · 복사 ' + (S.copied || 0) + '개' + (S.external ? ' · 외부 ' + S.external + '개' : '') + (x.pending ? ' · 1분마다 자동으로 이어서' : '') + (x.locked ? ' · 파일 저장 잠시 막음' : '')
           : ph === 'done' ? '<span class="cfg-ok">완료</span> ' + esc(String(S.doneAt || '').replace('T', ' ').slice(0, 16)) + ' · 복사 ' + (S.copied || 0) + '개 · 링크 바꿈 ' + ((S.relinkedCells || 0) + (S.relinkedFiles || 0)) + '곳'
-          : x.need ? '아직 안 함' : '필요 없음') + '</dd>' +
+          : x.need ? '아직 안 함' : '필요 없음') + (S.rescuedFiles ? ' · 지운 PDF ' + S.rescuedFiles + '개 가져옴' : '') + (x.rescueNeed ? '<br><span class="cfg-bad">옛 백업 PDF 사본 중 데이터에 없는 것(지운 PDF)을 아직 안 가져왔습니다 — 아래 버튼</span>' : '') + '</dd>' +
         (S.errors && S.errors.length ? '<dt>문제</dt><dd class="cfg-bad">' + S.errors.slice(-5).map(esc).join('<br>') + '</dd>' : '');
-      var b = document.getElementById('cfg-mig-run'); if(b){ b.disabled = !x.runAsOk || !(x.need || doing); b.textContent = doing ? '지금 이어서 하기' : '데이터 이전 시작'; }
+      var b = document.getElementById('cfg-mig-run'); if(b){ b.disabled = !x.runAsOk || !(x.need || doing || x.rescueNeed); b.textContent = doing ? '지금 이어서 하기' : x.rescueNeed ? '옛 백업에서 지운 PDF 가져오기' : '데이터 이전 시작'; b.setAttribute('data-rescue', x.rescueNeed && !doing ? '1' : '0'); }
       clearTimeout(migTimer);
       if(doing) migTimer = setTimeout(function(){ if(document.getElementById('cfg-mig-st')) migStatus(); }, 30000);
     }
@@ -6299,6 +6309,22 @@ var BM_HOME = '';   // 예: 'https://bumin-msds.github.io/' — 새 주소가 �
       migShow(x);
     }
     migStatus();
+    // v21.105 드라이브 용량
+    async function stStatus(){
+      var dl = document.getElementById('cfg-st'); if(!dl) return;
+      var x = await post('storage.status', {});
+      if(!x.success && /unknown op/.test(x.error || '')){ dl.innerHTML = '<dt>사용량</dt><dd class="cfg-bad">서버 v21.105 이상 필요 (Code.gs 배포)</dd>'; return; }
+      if(!x.success){ dl.innerHTML = '<dt>사용량</dt><dd class="cfg-bad">' + esc(x.error || '확인 실패') + '</dd>'; return; }
+      var gb = function(b){ return (Number(b || 0) / 1073741824).toFixed(1) + 'GB'; };
+      var bar = document.querySelector('#cfg-st-bar > div'), pb = document.getElementById('cfg-st-bar');
+      if(bar){ var p = x.pct == null ? 0 : Math.min(100, x.pct); bar.style.width = p + '%'; bar.style.background = p >= 90 ? '#C0392B' : p >= 80 ? '#D98E04' : '#67AF28'; if(pb) pb.setAttribute('aria-valuenow', String(p)); }
+      var C = x.clean || {};
+      var cl = function(k, label){ return C[k] ? label + ' ' + C[k].n + '개 (' + esc(String(C[k].at || '').replace('T', ' ').slice(0, 16)) + ')' : ''; };
+      dl.innerHTML = '<dt>사용량</dt><dd>' + (x.pct == null ? gb(x.used) + ' (한도 없음)' : '<b' + (x.pct >= 80 ? ' class="cfg-bad"' : '') + '>' + x.pct + '%</b> · ' + gb(x.used) + ' / ' + gb(x.limit)) + '</dd>' +
+        '<dt>경고 메일</dt><dd>' + (x.alerted ? x.alerted + '% 단계 메일 보냄' : '보낸 것 없음') + (x.migrating ? ' · 데이터 이전 중이라 경고 쉼' : '') + '</dd>' +
+        '<dt>자동 정리</dt><dd>' + ([cl('tmp', '업로드 조각'), cl('xlsx', '오래된 엑셀')].filter(Boolean).join(' · ') || '아직 없음') + '</dd>';
+    }
+    stStatus();
     var ocIn = document.getElementById('cfg-law-oc'); if(ocIn) ocIn.onkeydown = function(e){ if(e.key === 'Enter') act.lawoc(); };
     // v21.2 AI 도우미 질문 · 답 (시트 AI도우미_FAQ) — 찾기 · 추가 · 삭제 · 빠른 질문 · 저장
     var faqRows = [], faqDefaults = [], faqFilter = '';
@@ -14249,11 +14275,11 @@ async function bmReissuePdf(cat, rec, opts){
     let trashed = 0;
     for(const op of oldPaths){
       if(op === newPath) continue;
-      try{ const t = await BMAUTH.post('fs.trash', { path: op, keep: newPath }); if(t && t.trashed) trashed++; }catch(_){}
+      try{ const t = await BMAUTH.post('fs.trash', { path: op, keep: newPath }); if(t && t.trashed){ trashed++; if(t.kept) window._bmKeptOld = (window._bmKeptOld || 0) + 1; } }catch(_){}
     }
     try{ _ghFolderCache.clear(); }catch(_){}
     try{ BM.audit('REISSUE_PDF', isPpe ? 'ppe' : 'edu', { name: nmStr, recordId: me.recordId, from: me.pdfFileName || '', to: newName }); }catch(_){}
-    toast('PDF 최종본으로 바꿨습니다: ' + newName + (trashed ? ' (예전 PDF 휴지통)' : ''), 'ok');
+    toast('PDF 최종본으로 바꿨습니다: ' + newName + (trashed ? (window._bmKeptOld ? ' (예전 PDF는 백업 「바뀐 PDF 예전판」에 보관)' : ' (예전 PDF 휴지통)') : ''), 'ok'); window._bmKeptOld = 0;
     try{ if(typeof apvRefreshIfOpen === 'function') apvRefreshIfOpen(); _adminDirectRender(); }catch(_){}
     return true;
   }catch(err){
