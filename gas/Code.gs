@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.104 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.105 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -186,6 +186,7 @@ function doPost(e) {
       case 'rec.withdraw': result = requireLogin_(s) || recWithdraw_(req, s); break;   // v21.66 부서: 결재 전 기록을 고쳐 다시 낼 때 예전 제출 거두기
       case 'backup.status': case 'backup.run': case 'backup.schedule':
                         result = requireAdmin_(s) || backupOp_(req); break;
+      case 'storage.status': result = requireAdmin_(s) || storageStatus_(); break;   // v21.105 드라이브 용량 · 정리 기록
       case 'mig.status': case 'mig.start': case 'mig.resume':
                         result = requireAdmin_(s) || migOp_(req); break;   // v21.104 계정 이전 (옛 주인 드라이브 → 새 주인 드라이브)
       case 'emp.status': case 'emp.sync': case 'emp.merge': case 'hr.fetch': case 'emp.review': case 'emp.purgePreview': case 'emp.purge':
@@ -214,7 +215,9 @@ function doPost(e) {
       default:          result = { success: false, error: 'unknown op: ' + req.op };
     }
   } catch (err) {
-    result = { success: false, status: 500, error: String(err && err.message || err) };
+    const msg = String(err && err.message || err);
+    result = { success: false, status: 500, error: msg };
+    if (STORAGE_FULL_RE.test(msg)) { result.error = '구글 드라이브 저장 공간이 가득 차서 저장하지 못했습니다 — 관리자 화면 설정 → 드라이브 용량을 확인하세요 (' + msg + ')'; result.storageFull = true; }
   }
   return ContentService.createTextOutput(JSON.stringify(result))
     .setMimeType(ContentService.MimeType.JSON);
@@ -685,8 +688,14 @@ function fsTrash_(req) {
   if (req.keep && normPath_(req.keep) === path) return { success: false, error: '새 파일과 같은 경로' };
   const f = getFile_(path);
   if (!f) return { success: true, trashed: false };
-  f.setTrashed(true);
-  return { success: true, trashed: true, path: path };
+  migGuard_();
+  // v21.105 휴지통(30일 뒤 영구 삭제) 대신 백업 폴더 「바뀐 PDF 예전판」으로 옮겨 계속 보관 — 못 옮기면 예전처럼 휴지통
+  const kept = keepOldPdf_(f, path);
+  if (!kept) {
+    try { f.setTrashed(true); }
+    catch (e) { return { success: false, error: '예전 PDF를 정리하지 못했습니다 (드라이브 권한): ' + (e.message || e) }; }
+  }
+  return { success: true, trashed: true, kept: !!kept, path: path };
 }
 function fsPut_(req, s) {
   migGuard_();
@@ -2707,6 +2716,8 @@ function runAutoCheck_(forceFull) {
 function dailyCheck() {
   if (notOwnerRun_()) return;   // v21.104 옛 주인 계정의 예약이면 지우고 멈춤
   ensurePmCheck_();
+  try { tmpCleanup_(); } catch (_) {}     // v21.105 하루 지난 업로드 조각 정리
+  try { storageCheck_(); } catch (_) {}   // v21.105 드라이브 용량 80 · 90 · 95% 경고 메일 (단계마다 한 번)
   if (hrAutoReady_()) runAutoCheck_();
 }
 // v21.20 오후 1시 한 번 더 확인 (아침 7시 이후 인사 사이트에 등록된 신규입사자를 그날 안에 잡음 — 부분 조회라 읽기 적음)
@@ -7413,33 +7424,18 @@ function backupExcel_(today) {
   try { DriveApp.getFileById(ss.getId()).setTrashed(true); } catch (_) {}
   return { file: file, blob: blob, depts: (st.depts || []).length, people: (st.people || []).length };
 }
-// 원본 폴더(교육일지 · 보호구) → 백업 폴더로 새 파일만 복사. 시간이 다 되면 done:false
-function backupPdfs_(deadline) {
-  const dstRoot = backupSub_(backupRoot_(), '교육일지 · 보호구 원본');
-  const out = { copied: 0, kept: 0, updated: 0, done: true };
-  const walk = (src, dst) => {
-    const have = {};
-    const di = dst.getFiles(); while (di.hasNext()) { const f = di.next(); have[f.getName()] = f; }
-    const fi = src.getFiles();
-    while (fi.hasNext()) {
-      const f = fi.next(), old = have[f.getName()];
-      if (old && old.getSize() === f.getSize()) { out.kept++; continue; }
-      if (Date.now() > deadline) { out.done = false; return; }
-      if (old) { old.setTrashed(true); out.updated++; } else out.copied++;
-      have[f.getName()] = f.makeCopy(f.getName(), dst);
-    }
-    const si = src.getFolders();
-    while (si.hasNext() && out.done) { const sub = si.next(); walk(sub, backupSub_(dst, sub.getName())); }
-  };
-  ['교육일지', '보호구'].forEach(top => { if (!out.done) return; getFolders_([top]).forEach(src => { if (out.done) walk(src, backupSub_(dstRoot, top)); }); });
-  return out;
-}
+// v21.105 PDF 원본 사본은 더 만들지 않음 (같은 드라이브 안 사본은 용량만 두 배 · 계정이 막히면 사본도 같이 막힘)
+//  · 원본은 데이터 폴더에 그대로, 재발급으로 바뀐 예전 PDF는 「바뀐 PDF 예전판」에 보관 (fsTrash_)
+//  · PC 보관은 구글 드라이브 데스크톱 앱으로 데이터 폴더를 내려받음
+function backupPdfs_(deadline) { return { copied: 0, kept: 0, updated: 0, done: true, off: true }; }
 function backupMail_(r) {
   const to = sysCfg_().adminEmail; if (!to) return false;
   const body = '<p>' + r.at + ' 월별 백업을 마쳤습니다.</p><ul>' +
     '<li>엑셀: ' + (r.excel || '-') + ' (부서 ' + (r.depts || 0) + '곳 · 직원 ' + (r.people || 0) + '명) — 이 메일에 첨부</li>' +
-    '<li>PDF: 이번에 새로 복사 ' + r.copied + '개' + (r.updated ? ' · 결재본 등으로 바뀐 파일 ' + r.updated + '개 새로 반영' : '') + '</li></ul>' +
-    '<p>드라이브 폴더 「' + BACKUP_ROOT_NAME + '」에 쌓이며, PC의 구글 드라이브 데스크톱 앱이 같은 내용을 PC에 내려받습니다.</p>';
+    '<li>PDF: 원본은 데이터 폴더에 그대로 (용량을 아끼려고 사본은 만들지 않음 · 재발급으로 바뀐 예전 PDF는 「' + KEEP_DIR + '」에 보관)</li>' +
+    (r.clean ? '<li>정리: 오래된 월별 엑셀 ' + (r.clean.xlsx || 0) + '개 휴지통</li>' : '') +
+    (r.storage && r.storage.pct != null ? '<li>드라이브 사용량: ' + r.storage.pct + '% (' + gb_(r.storage.used) + ' / ' + gb_(r.storage.limit) + ')</li>' : '') + '</ul>' +
+    '<p>드라이브 폴더 「' + BACKUP_ROOT_NAME + '」에 쌓입니다. PC에도 두려면 구글 드라이브 데스크톱 앱으로 이 폴더와 데이터 폴더를 내려받으세요.</p>';
   const o = { to: to, subject: '[보건관리] 월별 백업 완료 ' + r.at.slice(0, 10), htmlBody: body };
   if (r.blob) o.attachments = [r.blob];
   MailApp.sendEmail(o);
@@ -7462,6 +7458,8 @@ function monthlyBackup() {
     r.blob = x.blob;
     const pd = backupPdfs_(t0 + BACKUP_SLICE_MS);
     r.copied = pd.copied; r.updated = pd.updated; r.done = pd.done;
+    try { r.clean = { xlsx: xlsxRetention_(x.file) }; } catch (e) { r.clean = { error: String(e.message || e) }; }   // v21.105 월별 엑셀 보관 정리
+    try { r.storage = storageCheck_(); } catch (_) {}
     if (pd.done) { try { backupMail_(r); } catch (_) {} }
     backupResumeTrigger_(!pd.done);
   } catch (e) { r.error = String(e.message || e); }
@@ -7570,7 +7568,8 @@ function migStatus_() {
   try { pending = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'migrateResume'); } catch (_) {}
   const need = !!(me && dataOwner && dataOwner !== me);
   return { success: true, runAs: me, sheetOwner: owner, dataOwner: dataOwner, backupOwner: backupOwner,
-           runAsOk: !me || !owner || me === owner, need: need, locked: migLocked_(), pending: pending, state: st };
+           runAsOk: !me || !owner || me === owner, need: need, locked: migLocked_(), pending: pending, state: st,
+           rescueNeed: st.phase === 'done' && !st.rescued && !!PROPS.getProperty('OLD_BACKUP_ROOT_ID') };   // v21.105 v21.104로 마친 이전: 지운 PDF 가져오기 남음
 }
 function migStart_() {
   const me = meEmail_(), owner = ssOwnerEmail_();
@@ -7584,7 +7583,11 @@ function migStart_() {
   const roots = [];
   if (ownerOf_(oldData) !== me) roots.push({ key: 'DATA_ROOT_ID', src: oldData });
   if (oldBackup && ownerOf_(oldBackup) !== me) roots.push({ key: 'BACKUP_ROOT_ID', src: oldBackup });
-  if (!roots.length) return { success: false, error: '이미 모든 데이터 폴더의 주인이 ' + me + ' 입니다 — 옮길 것이 없습니다' };
+  if (!roots.length) {
+    // v21.105 v21.104로 이미 이전을 마친 경우: 옛 백업의 PDF 사본 중 데이터에 없는 것(지운 PDF)만 가져오기
+    if (st.phase === 'done' && !st.rescued && PROPS.getProperty('OLD_BACKUP_ROOT_ID')) { st.phase = 'rescue'; migSave_(st); migrateResume(); return migStatus_(); }
+    return { success: false, error: '이미 모든 데이터 폴더의 주인이 ' + me + ' 입니다 — 옮길 것이 없습니다' };
+  }
   const sh = migSheet_();
   const have = {}; migRows_().forEach(r => { if (r.kind === 'D') have[r.src] = r; });
   const out = { phase: 'copy', startedAt: nowKst_(), from: ownerOf_(oldData), to: me, roots: [], copied: 0, folders: 0, external: 0, relinkedCells: 0, relinkedFiles: 0, errors: [] };
@@ -7609,7 +7612,8 @@ function migrateResume() {
   try {
     if (st.phase === 'copy' && migCopy_(st, deadline)) st.phase = 'external';
     if (st.phase === 'external' && Date.now() < deadline && migExternal_(st, deadline)) st.phase = 'relink';
-    if (st.phase === 'relink' && Date.now() < deadline && migRelink_(st, deadline)) migFinish_(st);
+    if (st.phase === 'relink' && Date.now() < deadline && migRelink_(st, deadline)) st.phase = 'rescue';
+    if (st.phase === 'rescue' && Date.now() < deadline && migRescue_(st, deadline)) migFinish_(st);
   } catch (e) {
     st.errors = (st.errors || []).concat(String(e.message || e)).slice(-20);
   } finally {
@@ -7784,7 +7788,7 @@ function migFinish_(st) {
     const to = sysCfg_().adminEmail;
     if (to) MailApp.sendEmail({ to: to, subject: '[보건관리] 데이터 이전 완료 ' + st.doneAt.slice(0, 10),
       htmlBody: '<p>' + (st.from || '옛 계정') + ' → ' + st.to + ' 데이터 이전을 마쳤습니다.</p><ul><li>복사한 파일 ' + st.copied + '개 · 폴더 ' + st.folders + '개</li>' +
-        '<li>데이터 폴더 밖 링크 파일 ' + st.external + '개</li><li>링크를 바꾼 시트 칸 ' + st.relinkedCells + '개 · 기록 파일 ' + st.relinkedFiles + '개</li>' +
+        '<li>데이터 폴더 밖 링크 파일 ' + st.external + '개</li>' + (st.rescuedFiles ? '<li>옛 백업 사본 중 데이터에 없던 PDF(지웠거나 재발급 전) ' + st.rescuedFiles + '개 → 새 백업 「교육일지 · 보호구 원본」</li>' : '') + '<li>링크를 바꾼 시트 칸 ' + st.relinkedCells + '개 · 기록 파일 ' + st.relinkedFiles + '개</li>' +
         (st.errors && st.errors.length ? '<li>문제 ' + st.errors.length + '건 — 관리자 화면 [데이터 이전]에서 확인</li>' : '') + '</ul>' +
         '<p>옛 계정 드라이브의 「(이전 완료 · 삭제 가능)」 폴더는 며칠 사용해 보고 이상이 없으면 옛 계정에서 삭제한 뒤 휴지통을 비우세요.</p>' });
   } catch (_) {}
@@ -7802,4 +7806,148 @@ function migOp_(req) {
   if (req.op === 'mig.start') return migStart_();
   if (req.op === 'mig.resume') { migrateResume(); return migStatus_(); }
   return migStatus_();
+}
+
+// ════════════════════════════════════════════════════════════════
+// v21.105 드라이브 용량 경고 · 자동 정리 · 바뀐 PDF 예전판 보관
+//  · 사용량(실행 계정 = 시트 주인)이 80 · 90 · 95%를 넘을 때 단계마다 한 번 보건관리자 메일 (5% 넘게 내려가면 다시 알림 가능)
+//  · 구글 사용량에는 Gmail · 구글 포토도 들어감 / 한도가 없는 계정(조직)은 비율 없음
+//  · 정리: 하루 지난 업로드 조각(_tmp) · 1년 지난 월별 엑셀(해마다 마지막 1개는 남김) → 휴지통 (30일 뒤 영구 삭제)
+//  · 옛 주인 계정 파일 · 데이터 이전 중에는 건드리지 않음
+// ════════════════════════════════════════════════════════════════
+const STORAGE_LEVELS = [80, 90, 95];
+const STORAGE_FULL_RE = /storage quota|storage limit|out of storage|저장용량|저장 용량|저장공간이|저장 공간이/i;
+const KEEP_DIR = '바뀐 PDF 예전판';
+const TMP_KEEP_MS = 24 * 3600 * 1000;
+function gb_(b) { return (Number(b || 0) / 1073741824).toFixed(1) + 'GB'; }
+function storageInfo_() {
+  let used, limit;
+  try { used = Number(DriveApp.getStorageUsed()); limit = Number(DriveApp.getStorageLimit()); }
+  catch (e) { return { ok: false, error: '사용량을 읽지 못했습니다: ' + (e.message || e) }; }
+  const pct = limit > 0 && isFinite(used) ? Math.round(used * 1000 / limit) / 10 : null;
+  return { ok: true, used: used, limit: limit, pct: pct, alerted: Number(PROPS.getProperty('STORAGE_ALERT') || 0) };
+}
+function storageCheck_() {
+  if (migLocked_()) return { skipped: 'migrating' };   // 이전 중에는 복사본 때문에 잠깐 늘어남 → 경고하지 않음
+  const st = storageInfo_();
+  if (!st.ok || st.pct == null) return st;
+  const last = st.alerted;
+  const lvl = STORAGE_LEVELS.filter(l => st.pct >= l).pop() || 0;
+  if (lvl > last) {
+    const to = sysCfg_().adminEmail;
+    let sent = false;
+    if (to) {
+      try {
+        MailApp.sendEmail({ to: to, name: '부민병원 보건관리', subject: '[보건관리] 구글 드라이브 저장공간 ' + st.pct + '% 사용',
+          htmlBody: '<div style="font-family:sans-serif;font-size:14px;line-height:1.6"><p>보건관리 시스템 서버 계정의 구글 저장공간을 <b>' + st.pct + '%</b> 쓰고 있습니다 (' + gb_(st.used) + ' / ' + gb_(st.limit) + ').</p>' +
+            '<ul><li>사용량에는 드라이브 · Gmail(보낸 메일 첨부 포함) · 구글 포토가 함께 들어갑니다.</li>' +
+            '<li>먼저 드라이브 <b>휴지통 비우기</b> → drive.google.com/drive/quota 에서 큰 파일 확인</li>' +
+            '<li>가득 차면 교육일지 PDF · 기록 저장이 실패합니다 — 필요하면 Google One 용량 추가</li></ul></div>' });
+        sent = true;
+      } catch (_) {}
+    }
+    if (sent || !to) PROPS.setProperty('STORAGE_ALERT', String(lvl));
+    st.mailed = sent; st.alerted = lvl;
+  } else if (lvl < last && st.pct < last - 5) {
+    PROPS.setProperty('STORAGE_ALERT', String(lvl)); st.alerted = lvl;   // 정리해서 충분히 내려가면 다음에 다시 알림
+  }
+  return st;
+}
+function storageStatus_() {
+  const st = storageInfo_();
+  let clean = {}; try { clean = JSON.parse(PROPS.getProperty('CLEAN_LAST') || '{}'); } catch (_) {}
+  return Object.assign({ success: !!st.ok, levels: STORAGE_LEVELS, clean: clean, migrating: migLocked_() }, st);
+}
+function cleanLog_(k, n) {
+  let c = {}; try { c = JSON.parse(PROPS.getProperty('CLEAN_LAST') || '{}'); } catch (_) {}
+  c[k] = { at: nowKst_(), n: n }; PROPS.setProperty('CLEAN_LAST', JSON.stringify(c));
+}
+// 내 파일만 휴지통으로 (옛 주인 파일은 건드리지 않음)
+function trashMine_(f, me) { if (!me || ownerOf_(f) !== me) return false; try { f.setTrashed(true); return true; } catch (_) { return false; } }
+function tmpCleanup_() {
+  if (migLocked_()) return 0;
+  const tmp = getFolder_(['_tmp'], false); if (!tmp) return 0;
+  const me = meEmail_(), cut = Date.now() - TMP_KEEP_MS;
+  let n = 0;
+  const it = tmp.getFiles(), list = [];
+  while (it.hasNext()) list.push(it.next());
+  list.forEach(f => { if (f.getLastUpdated().getTime() < cut && trashMine_(f, me)) n++; });   // 올리는 중인 조각(하루 안)은 그대로
+  cleanLog_('tmp', n);
+  return n;
+}
+// 월별 엑셀: 1년 안은 모두 · 그 전은 해마다 마지막 1개만 (이름의 날짜로 판단, 날짜를 못 읽으면 남김)
+function xlsxRetention_(justMade) {
+  if (migLocked_()) return 0;
+  const dir = backupSub_(backupRoot_(), '엑셀 (매월)');
+  const me = meEmail_(), today = todayKst_(), cut = addDays_(today, -366);
+  const it = dir.getFiles(), rows = [];
+  while (it.hasNext()) {
+    const f = it.next(), m = /^교육현황_(\d{4})-(\d{2})-(\d{2})\.xlsx$/.exec(f.getName());
+    if (!m || (justMade && f.getId() === justMade.getId())) continue;
+    rows.push({ f: f, d: m[1] + '-' + m[2] + '-' + m[3], y: m[1] });
+  }
+  const lastOfYear = {};
+  rows.forEach(r => { const k = lastOfYear[r.y]; if (!k || r.d > k.d || (r.d === k.d && r.f.getLastUpdated() > k.f.getLastUpdated())) lastOfYear[r.y] = r; });
+  let n = 0;
+  rows.forEach(r => { if (r.d >= cut || lastOfYear[r.y] === r) return; if (trashMine_(r.f, me)) n++; });
+  cleanLog_('xlsx', n);
+  return n;
+}
+// 재발급으로 바뀐 예전 PDF → 백업 폴더 「바뀐 PDF 예전판/교육일지/2026-12/이름 (예전판 2026-12-21 0930).pdf」
+function keepOldPdf_(f, path) {
+  try {
+    const segs = path.split('/');
+    let dir = backupSub_(backupRoot_(), KEEP_DIR);
+    segs.slice(0, -1).forEach(sg => { dir = backupSub_(dir, sg); });
+    const stamp = nowKst_().replace('T', ' ').slice(0, 16).replace(':', '');
+    const base = segs[segs.length - 1].replace(/\.pdf$/i, '');
+    let name = base + ' (예전판 ' + stamp + ').pdf', k = 2;
+    while (dir.getFilesByName(name).hasNext()) name = base + ' (예전판 ' + stamp + ' ' + (k++) + ').pdf';
+    f.moveTo(dir);
+    try { f.setName(name); } catch (_) {}
+    return true;
+  } catch (_) { return false; }
+}
+
+// v21.105 옛 백업 「교육일지 · 보호구 원본」(PDF 사본) 중 데이터 폴더에 없는 것 = 지워졌거나 재발급 전 PDF → 새 백업 같은 경로로 복사
+//  · 데이터에 있는 것과 같은 이름은 건너뜀 (사본만 두 배로 늘지 않게). 끊겨도 이어서 (_데이터이전기록 'R' 줄)
+function migRescue_(st, deadline) {
+  const pick = (k, prop) => { const r = (st.roots || []).find(x => x.key === k); return r ? r[prop] : ''; };
+  const oldBk = pick('BACKUP_ROOT_ID', 'src') || PROPS.getProperty('OLD_BACKUP_ROOT_ID');
+  const newBk = pick('BACKUP_ROOT_ID', 'dst') || PROPS.getProperty('BACKUP_ROOT_ID');
+  const newData = pick('DATA_ROOT_ID', 'dst') || PROPS.getProperty('DATA_ROOT_ID');
+  if (!oldBk || !newBk || !newData || oldBk === newBk) { st.rescued = 1; return true; }
+  let mirror;
+  try { const it = DriveApp.getFolderById(oldBk).getFoldersByName('교육일지 · 보호구 원본'); mirror = it.hasNext() ? it.next() : null; } catch (_) { mirror = null; }
+  if (!mirror) { st.rescued = 1; return true; }
+  const sh = migSheet_(), done = {};
+  migRows_().forEach(r => { if (r.kind === 'R') done[r.src] = 1; });
+  const dataRoot = DriveApp.getFolderById(newData), bkRoot = DriveApp.getFolderById(newBk);
+  const inData = (segs, name) => {
+    let f = dataRoot;
+    for (const sg of segs) { const it = f.getFoldersByName(sg); if (!it.hasNext()) return false; f = it.next(); }
+    return f.getFilesByName(name).hasNext();
+  };
+  const dstDir = segs => { let f = backupSub_(bkRoot, '교육일지 · 보호구 원본'); segs.forEach(sg => { f = backupSub_(f, sg); }); return f; };
+  let cut = false;
+  const walk = (dir, segs) => {
+    const fl = [], fi = dir.getFiles(); while (fi.hasNext()) fl.push(fi.next());
+    for (const f of fl) {
+      if (done[f.getId()]) continue;
+      if (Date.now() > deadline) { cut = true; return; }
+      let st8 = '있음';
+      if (!inData(segs, f.getName())) {
+        try { const d = dstDir(segs); if (!d.getFilesByName(f.getName()).hasNext()) f.makeCopy(f.getName(), d); st8 = '구조'; st.rescuedFiles = (st.rescuedFiles || 0) + 1; }
+        catch (e) { st8 = '실패'; st.errors = (st.errors || []).concat('지운 PDF ' + f.getName() + ': ' + (e.message || e)).slice(-20); }
+      }
+      done[f.getId()] = 1;
+      sh.appendRow(['R', f.getId(), '', segs.concat(f.getName()).join('/'), st8, nowKst_()]);
+    }
+    const si = dir.getFolders();
+    while (si.hasNext() && !cut) { const sub = si.next(); walk(sub, segs.concat(sub.getName())); }
+  };
+  walk(mirror, []);
+  if (cut) return false;
+  st.rescued = 1;
+  return true;
 }
