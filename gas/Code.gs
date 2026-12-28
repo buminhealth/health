@@ -13,7 +13,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const SS = SpreadsheetApp.getActiveSpreadsheet();
-const SERVER_VERSION = 'v21.105 (2026-12-21)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
+const SERVER_VERSION = 'v21.107 (2026-12-28)';   // 관리자 화면에 표시 — 배포된 서버가 최신인지 확인용
 const PROPS = PropertiesService.getScriptProperties();
 const TZ = 'Asia/Seoul';
 
@@ -209,7 +209,7 @@ function doPost(e) {
                         result = clLedgerOp_(req, s); break;
       case 'help.ask': case 'help.meta': case 'help.lawRefresh': case 'help.faqList': case 'help.faqSave': case 'kosha.status': case 'kosha.setKey': case 'kosha.saveApis': case 'kosha.test':
                         result = helpOp_(req, s); break;
-      case 'edu.dupes': case 'edu.dedupe': case 'edu.status': case 'edu.exclude': case 'edu.askMail': case 'edu.newChem':
+      case 'edu.dupes': case 'edu.dedupe': case 'edu.status': case 'edu.exclude': case 'edu.history': case 'edu.askMail': case 'edu.newChem':
       case 'edu.rules': case 'edu.saveRules': case 'dept.saveMap': case 'edu.manual': case 'edu.unit': case 'edu.manualDelete': case 'edu.moveOk': case 'edu.fixNo': case 'edu.newChemTarget':
                         result = eduOp_(req, s); break;
       default:          result = { success: false, error: 'unknown op: ' + req.op };
@@ -4259,7 +4259,14 @@ function eduDupes_() {
 //  · 특별교육: 현장 교육 시간 + 공통 온라인 8시간 ≥ 16시간이면 이수, 남은 시간은 첫 교육일부터 3개월 안에
 //  · 새 물질: AI MSDS 검토에서 새 제품 · 성분을 승인하면 사용 부서에 교육 대상 생성 (기한: 취급 전 = 등록일)
 // ════════════════════════════════════════════════════════════════
-const EXCL_SHEET = '교육제외', EXCL_HEADER = ['사번', '이름', '부서', '사유', '확인자', '확인일', '경로', '해제일'];
+const EXCL_SHEET = '교육제외', EXCL_HEADER = ['사번', '이름', '부서', '사유', '확인자', '확인일', '경로', '해제일', '적용일', '처리'];
+/* v21.106 업무 변경: 경로 '업무 변경(…)' 줄 · 적용일(이날부터) · 처리('제외' 또는 'MSDS 교육으로 변경')
+   · 복귀: 해제일 칸에 'YYYY-MM-DD 복귀 …' → 그날부터 다시 대상, 업무 변경 적용일 전 교육은 인정 안 함 (새로 교육)
+   · 예전 줄(적용일 · 처리 비어 있음)은 그대로 '제외' (확인일 기준) */
+const realYmd_ = v => { const d = ymdOnly_(v); if (!d) return ''; const t = new Date(d + 'T00:00:00Z'); return !isNaN(t) && t.toISOString().slice(0, 10) === d ? d : ''; };   // 2026-13-40 같은 없는 날 거부
+function exclHead_(sh) {
+  if (sh.getLastColumn() < EXCL_HEADER.length) sh.getRange(1, 1, 1, EXCL_HEADER.length).setValues([EXCL_HEADER]);
+}
 const NEWCHEM_SHEET = '새물질교육', NEWCHEM_HEADER = ['등록일', '물질', '부서', '기한', '출처', '비고', '대상사번', '전체적용일', '전체알림'];
 // v21.102 새 물질을 일부 직원만 먼저 쓰는 경우: 대상사번(쉼표)만 지금 교육 · 전체적용일 14일 전부터 나머지도 교육 대상(기한 = 전체적용일)
 const NEWCHEM_ALL_LEAD = 14;
@@ -4282,11 +4289,14 @@ const normChem_ = x => String(x || '').toLowerCase().replace(/[\s()（）\[\]_\-
 function exclMap_() {
   const out = {};
   const sh = SS.getSheetByName(EXCL_SHEET);
+  const today = todayKst_();
   if (sh && sh.getLastRow() >= 2) {
     sh.getRange(2, 1, sh.getLastRow() - 1, EXCL_HEADER.length).getDisplayValues().forEach((r, i) => {
-      if (!String(r[1]).trim() || String(r[7]).trim()) return;   // 해제된 줄은 무시
+      const bp = String(r[7]).match(/^(\d{4}-\d{2}-\d{2}) 복귀/), backPlan = bp && bp[1] > today && /^업무 변경/.test(String(r[6])) ? bp[1] : '';
+      if (!String(r[1]).trim() || (String(r[7]).trim() && !backPlan)) return;   // 해제된 줄은 무시 (v21.106 복귀일이 앞날이면 그때까지 열린 줄)
       if (/^대상 포함/.test(String(r[6]))) return;               // v20.3 개별 포함 줄은 inclMap_
       const o = { row: i + 2, reason: r[3], by: r[4], date: r[5], route: r[6] };
+      if (/^업무 변경/.test(String(r[6]))) { o.job = true; o.from = ymdOnly_(r[8]) || String(r[5]).slice(0, 10); if (/MSDS/i.test(String(r[9]))) o.mode = 'msds'; if (backPlan) o.backPlan = backPlan; }
       out[eduKey_(r[0], r[1], r[2])] = o;
       out['nm:' + String(r[1]).trim() + '|' + normDept_(r[2])] = o;
     });
@@ -4312,6 +4322,20 @@ function inclMap_() {
     const o = { row: i + 2, reason: r[3], by: r[4], date: r[5], route: r[6] };
     out[eduKey_(r[0], r[1], r[2])] = o;
     out['nm:' + String(r[1]).trim() + '|' + normDept_(r[2])] = o;
+  });
+  return out;
+}
+// v21.106 업무 변경 뒤 취급 업무로 복귀한 사람 (가장 최근 복귀 하나)
+function jobBackMap_() {
+  const out = {};
+  const sh = SS.getSheetByName(EXCL_SHEET);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const today = todayKst_();
+  sh.getRange(2, 1, sh.getLastRow() - 1, EXCL_HEADER.length).getDisplayValues().forEach(r => {
+    const m = String(r[7]).match(/^(\d{4}-\d{2}-\d{2}) 복귀/);
+    if (!String(r[1]).trim() || !m || !/^업무 변경/.test(String(r[6])) || m[1] > today) return;   // 앞날 복귀는 exclMap_이 열린 줄로 (그날까지 업무 변경 중)
+    const o = { from: ymdOnly_(r[8]) || String(r[5]).slice(0, 10), back: m[1], reason: r[3], msds: /MSDS/i.test(String(r[9])) };
+    [eduKey_(r[0], r[1], r[2]), 'nm:' + String(r[1]).trim() + '|' + normDept_(r[2])].forEach(k => { if (!out[k] || out[k].back < o.back) out[k] = o; });
   });
   return out;
 }
@@ -4649,7 +4673,7 @@ function eduStatus_(s) {
     const special = chems.some(c => names.indexOf(c.name) >= 0 && yes(c));
     return (deptInfo[k] = { need: special ? '특별' : 'MSDS', chems: names });
   };
-  const excl = exclMap_(), incl = inclMap_(), units = unitMap_();
+  const excl = exclMap_(), incl = inclMap_(), units = unitMap_(), jobBack = jobBackMap_();
   const recs = ledgerRows_();
   const newChems = newChemRows_();
   const rules = eduRules_(), hits = rules.map(() => 0);
@@ -4707,14 +4731,23 @@ function eduStatus_(s) {
        · 규칙 제외: 지금 부서(근무지)에서 직접 쓴 일지 · 개별 수기 기록이 있으면 대상, 일괄 수기 기록만 있거나 다른 부서 기록이면 제외 */
     const cur = un ? un.unit : e.dept;
     const here = r => !r.bulk && (baseDept_(r.dept) === baseDept_(cur) || baseDept_(r.dept) === baseDept_(e.dept));
-    const pex = inc ? null : (excl[eduKey_(e.empNo, e.name, e.dept)] || excl['nm:' + e.name + '|' + normDept_(e.dept)]);
+    let pex = inc ? null : (excl[eduKey_(e.empNo, e.name, e.dept)] || excl['nm:' + e.name + '|' + normDept_(e.dept)]);
+    // v21.106 업무 변경: 적용일 전이면 아직 대상(예정 표시) · 'MSDS 교육으로 변경'이면 제외 대신 교육 종류만 MSDS
+    let jobPlan = null, jobMsds = null;
+    if (pex && pex.job && pex.from > today) { jobPlan = pex; pex = null; }
+    else if (pex && pex.job && pex.mode === 'msds') { jobMsds = pex; pex = null; if (di.need === '특별') di = { need: 'MSDS', chems: di.chems }; }
     let ex = null;
-    if (pex) ex = mine.some(r => here(r) && r.ds >= String(pex.date || '').slice(0, 10)) ? null : pex;
-    else if (ruleEx && !inc) ex = mine.some(here) ? null : ruleEx;
+    if (pex) ex = mine.some(r => here(r) && r.ds >= String(pex.from || pex.date || '').slice(0, 10)) ? null : pex;
+    else if (ruleEx && !inc && !jobMsds) ex = mine.some(here) ? null : ruleEx;
+    // v21.106 업무 변경 뒤 취급 업무 복귀: 업무 변경 적용일 전 교육은 인정 안 함 (복귀 전 · 후 새 교육 필요)
+    const jb = ex || jobMsds ? null : (jobBack[eduKey_(e.empNo, e.name, e.dept)] || jobBack['nm:' + e.name + '|' + normDept_(e.dept)] || null);
+    const cnt = jb ? mine.filter(r => String(r.ds) >= jb.from) : mine;
     const p = { no: e.empNo, name: e.name, dept: e.dept, joinDate: e.joinDate, need: di.need, records: mine.length,
                 lastEdu: mine.map(r => r.ds).sort().pop() || '', job: jobOf_(e.position) };
     if (mine.length) { const lr = mine.slice().sort((a, b) => String(a.ds).localeCompare(String(b.ds))).pop(); p.via = { kind: viaKind_(lr), dept: deptAlias_(lr.dept), type: lr.special ? '특별' : 'MSDS' }; }
     if (/휴직/.test(e.status || '')) p.onLeave = true;
+    if (jobPlan) p.jobPlan = jobPlan;
+    if (jobMsds) p.jobChange = jobMsds;
     if (rule && rule.decision === '대상') p.rule = ri + 1;
     if (inc) p.included = inc;
     if (un) p.unit = un.unit;
@@ -4723,7 +4756,7 @@ function eduStatus_(s) {
     if (ex) { p.status = '제외'; p.excluded = ex; if (all.length) p.kept = { n: all.length, last: all.map(r => r.ds).sort().pop() || '' }; people.push(p); return; }
     const isNew = e.joinDate && e.joinDate >= addDays_(today, -NEWHIRE_WINDOW);
     if (di.need === '특별') {
-      const sp = mine.filter(r => r.special);
+      const sp = cnt.filter(r => r.special);
       const seen = {};
       let h = 0;
       sp.forEach(r => { const k = r.ds + '|' + r.de; if (!seen[k]) { seen[k] = 1; h += r.hrs; } });
@@ -4733,8 +4766,12 @@ function eduStatus_(s) {
       else if (p.hours >= SPECIAL_HOURS) p.status = '이수';
       else { p.status = '진행중'; p.remain = SPECIAL_HOURS - p.hours; p.deadline = addMonths_(first, SPECIAL_MONTHS); }
     } else {
-      if (mine.length) p.status = '이수';
+      if (cnt.length) p.status = '이수';
       else { p.status = '미이수'; p.deadline = isNew ? addDays_(e.joinDate, EDU_PERIOD_DAYS) : ''; }
+    }
+    if (jb) {   // v21.106 복귀: 기한 = 복귀일(특별 · 취급 전) / 복귀일 + 3일(MSDS)
+      p.jobBack = jb;
+      if (p.status === '미이수') p.deadline = di.need === '특별' ? jb.back : addDays_(jb.back, EDU_PERIOD_DAYS);
     }
     // v21.101 복직: 복직일이 입사일 뒤면 교육 기한 = 복직일 + 기한 (휴직 중 지난 입사 기한으로 바로 '초과'가 되지 않게)
     const back = /^\d{6,}$/.test(String(e.empNo || '')) ? backOf[e.empNo] : '';
@@ -4758,7 +4795,7 @@ function eduStatus_(s) {
       if (fresh) p.moveOk = Object.assign(base, { how: '새 부서에서 교육' });
       else if (cf) {
         p.moveOk = Object.assign(base, cf);
-        if (p.status === '미이수' && all.length) { p.status = '이수'; p.byMove = true; delete p.deadline; delete p.overdue; }
+        if (p.status === '미이수' && all.length && !jb) { p.status = '이수'; p.byMove = true; delete p.deadline; delete p.overdue; }
       } else if (p.status === '이수') {
         /* v21.29 김민상 사례: 중환자실(수기 이수) → 혈관센터 → 중환자실. 기존 기록이 지금 부서 물질을 이미 포함해 이수면
            따로 확인할 것 없음 → 자동으로 확인 끝 (부서이동 확인 숫자 · 미이수처럼 보이던 표시 없앰) */
@@ -5185,9 +5222,11 @@ function monthlyReport_(req) {
     const out = {}, list = [];
     const add = o => { if (out[o.key]) return; out[o.key] = o; list.push(o); };
     people.forEach(p => {
-      if (p.status === '제외' || !inR(p.joinDate, a, b)) return;
+      const was = p.status === '제외' && p.excluded && p.excluded.job && p.excluded.from > b;   // v21.106 업무 변경 적용일 전 기간 = 그때는 대상
+      if ((p.status === '제외' && !was) || !inR(p.joinDate, a, b)) return;
+      const st0 = was ? (p.records ? '이수' : '미이수') : p.status;
       add({ key: pkey_(p.no, p.name), name: p.name, no: p.no, dept: p.dept, need: p.need, kind: '신규입사', date: p.joinDate,
-            done: p.status === '이수', status: p.status, lastEdu: p.lastEdu || '', deadline: p.deadline || '' });
+            done: st0 === '이수', status: st0, lastEdu: p.lastEdu || '', deadline: p.deadline || '' });
     });
     emps.forEach(e => {   // 퇴사한 신규입사자: 기간 안 입사 · 교육 기록이 있으면 대상 · 이수
       if (!isResigned_(e) || !inR(normDate_(e.joinDate), a, b)) return;
@@ -5382,6 +5421,30 @@ function eduExclude_(req, s) {
   const route = s.role === 'admin' ? '관리자' : (req.fromMail ? '부서장(메일)' : '부서장(프로그램)');
   const key = eduKey_(emp.empNo, emp.name, emp.dept), nkey = 'nm:' + emp.name + '|' + normDept_(emp.dept);
   const close = o => { if (o && o.row) sh.getRange(o.row, 8).setValue(today + ' ' + by); return !!(o && o.row); };
+  // v21.106 업무 변경 뒤 취급 업무 복귀 (복귀일부터 다시 대상 · 새 교육 필요)
+  if (req.back) {
+    const back = realYmd_(req.back);
+    if (!back) return { success: false, error: '복귀일을 확인하세요' };
+    const o = exclMap_()[key] || exclMap_()[nkey];
+    if (!o || !o.row || !o.job) return { success: false, error: '이 직원의 업무 변경 기록이 없습니다' };
+    if (o.from && back < o.from) return { success: false, error: '복귀일이 업무 변경 적용일(' + o.from + ')보다 빠릅니다' };
+    sh.getRange(o.row, 8).setValue(back + ' 복귀 · ' + by + ' ' + today);
+    if (o.mode !== 'msds') nhSyncHandling_(emp, null, by);
+    return { success: true, back: back };
+  }
+  if (req.job) {   // v21.106 업무 변경: 적용일부터 제외 또는 특별교육 → MSDS 교육 (이전 교육 기록은 보존)
+    const from = req.from ? realYmd_(req.from) : today;
+    if (!from) return { success: false, error: '적용일을 확인하세요' };
+    const why = String(req.reason || '').trim();
+    if (!why) return { success: false, error: '업무 변경 내용을 적어 주세요 (예: 검체 처리 → 접수 · 행정 업무)' };
+    const msds = req.mode === 'msds';
+    exclHead_(sh);
+    close(exclMap_()[key] || exclMap_()[nkey]);
+    close(inclMap_()[key] || inclMap_()[nkey]);
+    sh.appendRow([emp.empNo || '', emp.name, emp.dept, why, by, today, '업무 변경(' + route + ')', '', from, msds ? 'MSDS 교육으로 변경' : '제외'].map(safeCell_));
+    if (!msds && from <= today) nhSyncHandling_(emp, false, by);
+    return { success: true, job: true, from: from, mode: msds ? 'msds' : 'exclude' };
+  }
   if (req.undo) {   // 제외 해제 또는 개별 포함 해제 (그 사람의 열린 줄)
     const a = close(exclMap_()[key] || exclMap_()[nkey]), b = close(inclMap_()[key] || inclMap_()[nkey]);
     if (!a && !b) return { success: false, error: '이 직원의 개별 제외 · 포함 기록이 없습니다. 규칙이나 신규입사 회신으로 제외된 사람은 [대상으로 포함]을 누르세요.' };
@@ -5401,6 +5464,30 @@ function eduExclude_(req, s) {
   sh.appendRow([emp.empNo || '', emp.name, emp.dept, reason, by, today, route, ''].map(safeCell_));
   nhSyncHandling_(emp, false, by);
   return { success: true };
+}
+
+/* v21.107 한 직원의 교육 대상 변경 이력 (교육제외 시트: 제외 · 포함 · 업무 변경 · 복귀 · 해제) — 줄을 지우지 않으므로 전부 보임
+   사번이 둘 다 있으면 사번으로, 아니면 이름 + 부서로 맞춤 · 부서장은 자기 부서만 */
+function eduHistory_(req, s) {
+  const name = String(req.name || '').trim(), dept = String(req.dept || '').trim(), no = String(req.no || '').trim();
+  if (!name || !dept) return { success: false, error: '직원을 고르세요' };
+  if (s.role === 'dept' && !sameDept_(dept, s.dept)) return { success: false, status: 403, error: '다른 부서 직원입니다' };
+  const vno = v => /^\d{6,}$/.test(String(v || '').trim());
+  const rows = [];
+  const sh = SS.getSheetByName(EXCL_SHEET);
+  if (sh && sh.getLastRow() >= 2) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, EXCL_HEADER.length).getDisplayValues().forEach(r => {
+      const rno = String(r[0]).trim();
+      const same = vno(no) && vno(rno) ? rno === no : (String(r[1]).trim() === name && sameDept_(deptAlias_(String(r[2]).trim()), dept));
+      if (!same) return;
+      const route = String(r[6] || ''), end = String(r[7] || '').trim(), bk = end.match(/^(\d{4}-\d{2}-\d{2}) 복귀/);
+      const kind = /^업무 변경/.test(route) ? (/MSDS/i.test(String(r[9])) ? '업무 변경 · 특별 → MSDS' : '업무 변경 · 제외') : (/^대상 포함/.test(route) ? '대상 포함' : '제외');
+      rows.push({ date: String(r[5] || '').slice(0, 10), kind: kind, reason: r[3], by: r[4], route: route, from: ymdOnly_(r[8]) || '',
+                  back: bk ? bk[1] : '', closed: bk ? '' : end, open: !end || !!(bk && bk[1] > todayKst_()) });
+    });
+  }
+  rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return { success: true, rows: rows };
 }
 
 // v20.3 교육 현황에서 제외 · 포함하면 신규입사 알림 상태도 같이 (부서 확인 창 · 재알림 · 대시보드가 같은 값을 봄)
@@ -5568,6 +5655,7 @@ function eduStatusCached_(s, peek) {   // peek: 캐시에 있을 때만 (없으�
 function eduOp_(req, s) {
   // v21.104 fresh(관리자 [시트 다시 읽기]): 저장해 둔 계산(5분)을 비우고 시트를 바로 다시 읽음 — 시트를 직접 고친 뒤 바로 보이게
   if (req.op === 'edu.status') { const d = requireLogin_(s); if (d) return d; if (req.fresh && s.role === 'admin') { eduCacheClear_(); DEPT_ALIAS_CACHE = null; } return req.fresh ? eduStatus_(s) : eduStatusCached_(s); }
+  if (req.op === 'edu.history') { const d = requireLogin_(s); if (d) return d; return eduHistory_(req, s); }
   if (req.op === 'edu.exclude') { const d = requireLogin_(s); if (d) return d; const r = eduExclude_(req, s); if (r.success) eduCacheClear_(); return r; }
   if (req.op === 'edu.moveOk') { const d = requireLogin_(s); if (d) return d; const r = eduMoveOk_(req, s); if (r.success) eduCacheClear_(); return r; }
   const deny = requireAdmin_(s);
